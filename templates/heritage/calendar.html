@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Календарь · ОКН.Инспектор{% endblock %}
+{% block page_title %}Календарь сроков{% endblock %}
+{% block page_kicker %}Дедлайны обязательств{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>{{ month_title }}</h1>
+        <p>Цвет ячейки — срочность: зелёный больше 30 дней, жёлтый до 30, красный до 7 или просрочка. Срок считается по правилам инспектора.</p>
+    </div>
+    <div class="head-actions">
+        <a class="button" href="{% url 'calendar' %}?month={{ prev_month }}">Назад</a>
+        <a class="button" href="{% url 'calendar' %}">Сегодня</a>
+        <a class="button" href="{% url 'calendar' %}?month={{ next_month }}">Вперёд</a>
+    </div>
+</div>
+
+<div class="calendar-layout">
+    <section class="panel">
+        <div class="calendar-weekdays">
+            <span>пн</span><span>вт</span><span>ср</span><span>чт</span><span>пт</span><span>сб</span><span>вс</span>
+        </div>
+        <div class="calendar-grid">
+            {% for week in weeks %}
+                {% for cell in week %}
+                <div class="calendar-cell {% if cell.is_today %}is-today{% endif %} {% if not cell.day %}is-empty{% endif %}">
+                    {% if cell.day %}
+                    <span class="calendar-day">{{ cell.day }}</span>
+                    {% for item in cell.items %}
+                    <a class="calendar-event timer-{{ item.urgency }} {% if selected and selected.pk == item.pk %}is-selected{% endif %}" href="{% url 'calendar' %}?month={{ month_key }}&obligation={{ item.pk }}">
+                        {{ item.object.name }}
+                    </a>
+                    {% endfor %}
+                    {% endif %}
+                </div>
+                {% endfor %}
+            {% endfor %}
+        </div>
+        <p class="small muted" style="margin-top: 12px;">В этом месяце сроков: {{ count }}.</p>
+    </section>
+
+    <aside class="panel">
+        <div class="panel-header">
+            <div>
+                <h2>Срок</h2>
+                <p>Дни до контрольного срока</p>
+            </div>
+        </div>
+        {% if selected %}
+        <span class="eyebrow">{{ selected.object.object_type|default:"объект" }}</span>
+        <h3 style="margin: 8px 0;">{{ selected.object.name }}</h3>
+        <p>{{ selected.requirement_type|default:"Требование не указано" }}</p>
+        <div class="source-meta">
+            {% if selected.order_number %}<div class="source-meta-row"><span>Номер</span><span>№{{ selected.order_number }}</span></div>{% endif %}
+            {% if selected.issued_date %}<div class="source-meta-row"><span>Дата приказа</span><span>{{ selected.issued_date|date:"d.m.Y" }}</span></div>{% endif %}
+            {% if selected.valid_until %}<div class="source-meta-row"><span>Действует до</span><span>{{ selected.valid_until|date:"d.m.Y" }}</span></div>{% endif %}
+            <div class="source-meta-row"><span>Срок</span><span>{{ selected.deadline|date:"d.m.Y" }}</span></div>
+            <div class="source-meta-row"><span>Таймер</span><span class="timer-label timer-{{ selected.urgency }}">{{ selected.days_left_label }}</span></div>
+            <div class="source-meta-row"><span>Светофор</span><span class="badge {{ selected.priority_bucket }}">{{ selected.priority_label }}</span></div>
+            <div class="source-meta-row"><span>Статус</span><span>{{ selected.get_status_display }}</span></div>
+        </div>
+        <div class="actions" style="margin-top: 14px;">
+            <a class="button button-primary" href="{% url 'obligation_detail' selected.pk %}">Карточка</a>
+            <a class="button" href="{% url 'object_detail' selected.object.pk %}">Объект</a>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            {% include "includes/icon.html" with name="calendar" %}
+            <p>В этом месяце нет обязательств с точной датой.</p>
+        </div>
+        {% endif %}
+    </aside>
+</div>
+{% endblock %}

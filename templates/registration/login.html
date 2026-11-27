@@ -1,0 +1,27 @@
+{% extends "base_auth.html" %}
+{% block title %}Вход · ОКН.Инспектор{% endblock %}
+{% block content %}
+<span class="eyebrow">Рабочее пространство</span>
+<h2>Вход в систему</h2>
+<p class="muted">Используйте учётную запись инспектора или администратора.</p>
+<form method="post" class="stack">
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+    <div class="form-error">{{ form.non_field_errors }}</div>
+    {% endif %}
+    <label class="field">
+        <span>Имя пользователя</span>
+        {{ form.username }}
+    </label>
+    <label class="field">
+        <span>Пароль</span>
+        {{ form.password }}
+    </label>
+    <input type="hidden" name="next" value="{{ next }}">
+    <button class="button button-primary button-wide" type="submit">
+        Войти
+        {% include "includes/icon.html" with name="arrow-right" %}
+    </button>
+</form>
+<p class="auth-note">Нет доступа? Администратор создаёт учётные записи в Django Admin.</p>
+{% endblock %}

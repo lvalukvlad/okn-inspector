@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+{% block title %}Обязательство · ОКН.Инспектор{% endblock %}
+{% block page_title %}Карточка обязательства{% endblock %}
+{% block page_kicker %}Обязательства / {{ obligation.object.name }}{% endblock %}
+
+{% block content %}
+<div class="doc-header">
+    <div>
+        <span class="eyebrow">Охранное обязательство</span>
+        <h1>{{ obligation.object.name }}</h1>
+        <p class="muted">{{ obligation.object.address|default:"адрес не указан" }}</p>
+        <p class="muted">Приказ {% if obligation.order_number %}№{{ obligation.order_number }}{% else %}без номера{% endif %}{% if obligation.object.registration_number %} · рег. {{ obligation.object.registration_number }}{% endif %}{% if obligation.object.category %} · {{ obligation.object.category }}{% endif %}</p>
+    </div>
+    <div class="head-actions">
+        <span class="badge legal-{{ obligation.legal_status }}">{{ obligation.get_legal_status_display }}</span>
+        <span class="badge {{ obligation.status }}">{{ obligation.get_status_display }}</span>
+        <span class="badge condition-{{ obligation.condition_level }}">{{ obligation.condition_label }}</span>
+        {% if obligation.confidence_percent is not None %}
+        <span class="badge outline">уверенность {{ obligation.confidence_percent }}%</span>
+        {% endif %}
+        {% if obligation.deadline %}
+        <span class="badge {{ obligation.urgency }}">{{ obligation.days_left_label }}</span>
+        {% endif %}
+    </div>
+</div>
+
+<form method="post" class="obligation-form">
+    {% csrf_token %}
+    <div class="grid-2">
+        <section class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Данные обязательства</h2>
+                    <p>Проверьте извлечённые поля и подтвердите запись</p>
+                </div>
+            </div>
+            <div class="form-grid">
+                <label class="field"><span>Название объекта</span>{{ form.object_name }}</label>
+                <label class="field"><span>Регистрационный номер</span>{{ form.registration_number }}</label>
+                <label class="field"><span>Адрес</span>{{ form.address }}</label>
+                <label class="field"><span>Категория объекта</span>{{ form.category }}</label>
+                <label class="field"><span>Номер приказа</span>{{ form.order_number }}</label>
+                <label class="field"><span>Тип требования</span>{{ form.requirement_type }}</label>
+                <label class="field"><span>Состояние объекта</span>{{ form.condition_level }}</label>
+                <label class="field full"><span>Детали состояния</span>{{ form.condition_details }}</label>
+                <label class="field"><span>Дата приказа</span>{{ form.issued_date }}</label>
+                <label class="field"><span>Действует до</span><input type="text" value="{% if obligation.valid_until %}{{ obligation.valid_until|date:'Y-m-d' }}{% endif %}" readonly></label>
+                <label class="field"><span>Проектные работы</span>{{ form.project_works_raw }}</label>
+                <label class="field"><span>Срок проектных работ</span>{{ form.project_works_date }}</label>
+                <label class="field"><span>Производственные работы</span>{{ form.production_works_raw }}</label>
+                <label class="field"><span>Срок производственных работ</span>{{ form.production_works_date }}</label>
+                <label class="field"><span>Ближайший срок работ</span>{{ form.deadline }}</label>
+                <label class="field full"><span>Срок в исходной формулировке</span>{{ form.deadline_raw }}</label>
+                <label class="field"><span>Ответственное лицо</span>{{ form.responsible_party }}</label>
+                <label class="field"><span>Орган, выдавший обязательство</span>{{ form.authority }}</label>
+                <label class="field"><span>Страница источника</span>{{ form.source_page }}</label>
+                <label class="field full"><span>Цитата из документа</span>{{ form.source_quote }}</label>
+                <label class="field full"><span>Примечания инспектора</span>{{ form.notes }}</label>
+            </div>
+            {% if form.errors %}
+            <div class="form-error">{{ form.errors }}</div>
+            {% endif %}
+        </section>
+
+        <aside class="panel source-panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Источник</h2>
+                    <p>Документ, страница и цитата</p>
+                </div>
+            </div>
+            <div class="source-meta">
+                <div class="source-meta-row"><span>Документ</span><span><a href="{% url 'document_detail' obligation.document.pk %}">{{ obligation.document.doc_id }}</a></span></div>
+                <div class="source-meta-row"><span>Страница</span><span>{{ obligation.source_page|default:"—" }}</span></div>
+                <div class="source-meta-row"><span>Уверенность</span><span>{{ obligation.confidence|default:"—" }}</span></div>
+                <div class="source-meta-row"><span>Объект</span><span><a href="{% url 'object_detail' obligation.object.pk %}">{{ obligation.object.name }}</a></span></div>
+                <div class="source-meta-row"><span>Рег. номер</span><span>{{ obligation.object.registration_number|default:"—" }}</span></div>
+                <div class="source-meta-row"><span>Номер приказа</span><span>{{ obligation.order_number|default:"—" }}</span></div>
+                <div class="source-meta-row"><span>Уровень</span><span>{{ obligation.level|default:"—" }}</span></div>
+                <div class="source-meta-row"><span>Публикация</span><span>{{ obligation.published_date|date:"d.m.Y"|default:"—" }}</span></div>
+                {% if obligation.source_url %}
+                <div class="source-meta-row"><span>Сайт</span><span><a href="{{ obligation.source_url }}" target="_blank" rel="noopener">PDF приказа</a></span></div>
+                {% endif %}
+            </div>
+            <h3>Цитата</h3>
+            {% if obligation.source_quote %}
+            <div class="quote">{{ obligation.source_quote }}</div>
+            {% else %}
+            <p class="muted small">Цитата не сохранена.</p>
+            {% endif %}
+
+            {% if obligation.legal_status == "voided" %}
+            <h3>Утрата силы</h3>
+            <p>{{ obligation.voided_on|date:"d.m.Y" }} · {{ obligation.void_reason }}</p>
+            {% endif %}
+            {% if obligation.responsible_party %}
+            <h3>Собственник или пользователь</h3>
+            <p>{{ obligation.responsible_party }}</p>
+            {% endif %}
+        </aside>
+    </div>
+
+    <div class="action-bar">
+        <span class="small muted">{% if obligation.status == "completed" %}Обязательство закрыто {{ obligation.completed_at|date:"d.m.Y H:i" }}.{% else %}Черновик не попадает в сводки, пока вы его не подтвердите.{% endif %}</span>
+        <div class="actions">
+            {% if obligation.status == "completed" %}
+            <button class="button button-primary" type="submit" name="action" value="reopen">
+                {% include "includes/icon.html" with name="refresh" %}Вернуть в работу
+            </button>
+            {% else %}
+            <button class="button button-primary" type="submit" name="action" value="complete">
+                {% include "includes/icon.html" with name="check" %}Выполнено
+            </button>
+            <button class="button" type="submit" name="action" value="confirm">Подтвердить</button>
+            {% endif %}
+            <button class="button" type="submit" name="action" value="save">Сохранить</button>
+            <button class="button button-danger" type="submit" name="action" value="reject">Отклонить</button>
+        </div>
+    </div>
+</form>
+
+<section class="panel" style="margin-top: 16px;">
+    <div class="panel-header">
+        <div>
+            <h2>Контрольный обход</h2>
+            <p>После выхода на объект запишите, ведутся ли работы. «Выполнено» снимает срок с контроля и не меняет юридическую силу приказа.</p>
+        </div>
+    </div>
+    <form method="post" class="form-grid">
+        {% csrf_token %}
+        <label class="field"><span>Дата обхода</span>{{ visit_form.visited_on }}</label>
+        <label class="field"><span>Результат</span>{{ visit_form.result }}</label>
+        <label class="field full"><span>Комментарий</span>{{ visit_form.comment }}</label>
+        <div class="actions full">
+            <button class="button button-primary" type="submit" name="action" value="visit">Записать обход</button>
+        </div>
+    </form>
+    {% if visits %}
+    <div class="stack" style="gap: 8px; margin-top: 12px;">
+        {% for visit in visits %}
+        <div class="doc-row">
+            <span class="badge outline">{{ visit.visited_on|date:"d.m.Y" }}</span>
+            <span class="doc-row-main">
+                <strong>{{ visit.get_result_display }}</strong>
+                <span>{{ visit.comment|default:"без комментария" }}</span>
+            </span>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+
+{% if obligation.legal_status == "active" %}
+<section class="panel" style="margin-top: 16px;">
+    <div class="panel-header">
+        <div>
+            <h2>Утрата силы</h2>
+            <p>Приказ уйдёт из текущего поиска и напоминаний. Оригинал и сроки останутся в архиве.</p>
+        </div>
+    </div>
+    <form method="post" class="form-grid">
+        {% csrf_token %}
+        <label class="field"><span>Дата</span>{{ void_form.voided_on }}</label>
+        <label class="field full"><span>Основание</span>{{ void_form.void_reason }}</label>
+        <div class="actions full">
+            <button class="button button-danger" type="submit" name="action" value="void">Признать утратившим силу</button>
+        </div>
+    </form>
+</section>
+{% elif obligation.legal_status == "voided" %}
+<section class="panel" style="margin-top: 16px;">
+    <form method="post">
+        {% csrf_token %}
+        <button class="button" type="submit" name="action" value="restore">Вернуть в текущий контроль</button>
+    </form>
+</section>
+{% endif %}
+
+<section class="panel" style="margin-top: 16px;">
+    <div class="panel-header">
+        <div>
+            <h2>Напоминание в Telegram</h2>
+            <p>Запись в журнал. В Telegram уходит, если у вас есть активная подписка с chat id и задан токен бота.</p>
+        </div>
+        <form method="post">
+            {% csrf_token %}
+            <button class="button button-primary" type="submit" name="action" value="remind">Отправить сейчас</button>
+        </form>
+    </div>
+    {% if reminders %}
+    <div class="stack" style="gap: 8px;">
+        {% for item in reminders %}
+        <div class="doc-row">
+            <span class="badge {{ item.status }}">{{ item.status }}</span>
+            <span class="doc-row-main">
+                <strong>{{ item.created_at|date:"d.m.Y H:i" }}</strong>
+                <span>{{ item.payload.threshold|default:"—" }}{% if item.payload.error %} · {{ item.payload.error }}{% endif %}</span>
+            </span>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <p class="small muted">По этому обязательству напоминаний ещё не было.</p>
+    {% endif %}
+</section>
+{% endblock %}

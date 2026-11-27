@@ -1,0 +1,31 @@
+# Секреты
+.env
+.streamlit/secrets.toml
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Инструменты
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Кэш LLM, векторная БД и локальные данные
+.cache/
+.chroma/
+.pgdata/
+data/
+staticfiles/
+db.sqlite3
+outputs/
+*.log
+
+corpus/
+materials/
+*.zip

@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% block title %}Объекты · ОКН.Инспектор{% endblock %}
+{% block page_title %}Объекты наследия{% endblock %}
+{% block page_kicker %}Реестр объектов{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Объекты наследия</h1>
+        <p>Найдено: {{ page.paginator.count }}.{% if semantic %} Поиск по смыслу: локальная модель, без облака.{% endif %}</p>
+    </div>
+</div>
+
+<form method="get" class="filters filters-4">
+    <p><label><span>Поиск</span><input type="search" name="q" value="{{ q }}" placeholder="Название, адрес, рег. номер"></label></p>
+    <p><label><span>Регион</span>
+        <select name="region">
+            <option value="">Все регионы</option>
+            {% for value in regions %}<option value="{{ value }}" {% if value == region %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+    </label></p>
+    <p><label><span>Тип объекта</span>
+        <select name="object_type">
+            <option value="">Все типы</option>
+            {% for value in object_types %}<option value="{{ value }}" {% if value == object_type %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+    </label></p>
+    <p><label><span>Категория</span>
+        <select name="category">
+            <option value="">Все категории</option>
+            {% for value in categories %}<option value="{{ value }}" {% if value == category %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+    </label></p>
+    <p><label><span>Вид</span>
+        <select name="kind">
+            <option value="">Все виды</option>
+            {% for value in kinds %}<option value="{{ value }}" {% if value == kind %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+    </label></p>
+    <input type="hidden" name="priority" value="{{ priority }}">
+    <input type="hidden" name="deadline" value="{{ deadline }}">
+    <input type="hidden" name="obligations" value="{{ obligations }}">
+    <input type="hidden" name="sort" value="{{ sort }}">
+    <input type="hidden" name="dir" value="{{ direction }}">
+    <p class="gap8">
+        <button class="button button-primary" type="submit">{% include "includes/icon.html" with name="filter" %}Фильтровать</button>
+        <a class="button button-ghost" href="{% url 'object_list' %}">Сброс</a>
+    </p>
+</form>
+
+<div class="chips" style="margin-top: 14px;">
+    {% if region %}<a class="chip is-active" href="{% querystring region=None page=None %}">Регион: {{ region }}</a>{% endif %}
+    {% if object_type %}<a class="chip is-active" href="{% querystring object_type=None page=None %}">Тип: {{ object_type }}</a>{% endif %}
+    {% if category %}<a class="chip is-active" href="{% querystring category=None page=None %}">Категория: {{ category }}</a>{% endif %}
+    {% if kind %}<a class="chip is-active" href="{% querystring kind=None page=None %}">Вид: {{ kind }}</a>{% endif %}
+    {% if priority %}<a class="chip is-active" href="{% querystring priority=None page=None %}">Приоритет: {{ priority_label }}</a>{% endif %}
+    {% if deadline %}<a class="chip is-active" href="{% querystring deadline=None page=None %}">Срок: {{ deadline }}</a>{% endif %}
+    {% if obligations %}<a class="chip is-active" href="{% querystring obligations=None page=None %}">Обязательств: {{ obligations }}</a>{% endif %}
+</div>
+
+{% if page.object_list %}
+<div class="table-wrap" style="margin-top: 16px;">
+    <table>
+        <thead><tr>
+            <th>
+                {% if sort == "name" and direction == "asc" %}
+                <a class="cell-filter is-on" href="{% querystring sort="name" dir="desc" page=None %}">Объект ↓</a>
+                {% elif sort == "name" %}
+                <a class="cell-filter is-on" href="{% querystring sort="name" dir="asc" page=None %}">Объект ↑</a>
+                {% else %}
+                <a class="cell-filter" href="{% querystring sort="name" dir="asc" page=None %}">Объект</a>
+                {% endif %}
+            </th>
+            <th>
+                {% if sort == "priority" and direction == "asc" %}
+                <a class="cell-filter is-on" href="{% querystring sort="priority" dir="desc" page=None %}">Приоритет ↓</a>
+                {% elif sort == "priority" %}
+                <a class="cell-filter is-on" href="{% querystring sort="priority" dir="asc" page=None %}">Приоритет ↑</a>
+                {% else %}
+                <a class="cell-filter" href="{% querystring sort="priority" dir="asc" page=None %}">Приоритет</a>
+                {% endif %}
+            </th>
+            <th>
+                {% if sort == "deadline" and direction == "asc" %}
+                <a class="cell-filter is-on" href="{% querystring sort="deadline" dir="desc" page=None %}">Ближайший срок ↓</a>
+                {% elif sort == "deadline" %}
+                <a class="cell-filter is-on" href="{% querystring sort="deadline" dir="asc" page=None %}">Ближайший срок ↑</a>
+                {% else %}
+                <a class="cell-filter" href="{% querystring sort="deadline" dir="asc" page=None %}">Ближайший срок</a>
+                {% endif %}
+            </th>
+            <th>
+                {% if sort == "region" and direction == "asc" %}
+                <a class="cell-filter is-on" href="{% querystring sort="region" dir="desc" page=None %}">Регион ↓</a>
+                {% elif sort == "region" %}
+                <a class="cell-filter is-on" href="{% querystring sort="region" dir="asc" page=None %}">Регион ↑</a>
+                {% else %}
+                <a class="cell-filter" href="{% querystring sort="region" dir="asc" page=None %}">Регион</a>
+                {% endif %}
+            </th>
+            <th>
+                {% if sort == "type" and direction == "asc" %}
+                <a class="cell-filter is-on" href="{% querystring sort="type" dir="desc" page=None %}">Тип ↓</a>
+                {% elif sort == "type" %}
+                <a class="cell-filter is-on" href="{% querystring sort="type" dir="asc" page=None %}">Тип ↑</a>
+                {% else %}
+                <a class="cell-filter" href="{% querystring sort="type" dir="asc" page=None %}">Тип</a>
+                {% endif %}
+            </th>
+            <th>
+                {% if sort == "obligations" and direction == "asc" %}
+                <a class="cell-filter is-on" href="{% querystring sort="obligations" dir="desc" page=None %}">Обязательств ↓</a>
+                {% elif sort == "obligations" %}
+                <a class="cell-filter is-on" href="{% querystring sort="obligations" dir="asc" page=None %}">Обязательств ↑</a>
+                {% else %}
+                <a class="cell-filter" href="{% querystring sort="obligations" dir="asc" page=None %}">Обязательств</a>
+                {% endif %}
+            </th>
+            <th>Приказ</th>
+            <th></th>
+        </tr></thead>
+        <tbody>
+        {% for item in page.object_list %}
+        <tr>
+            <td>
+                <a class="cell-main" href="{% url 'object_detail' item.pk %}">{{ item.name }}</a>
+                <div class="cell-sub">{{ item.address|default:"адрес не указан" }}</div>
+            </td>
+            <td>
+                {% if item.object_rank == 0 and item.overdue_count %}
+                    {% if priority == "overdue" %}
+                    <a class="badge overdue cell-filter is-on" href="{% querystring priority=None page=None %}">Просрочено · {{ item.overdue_count }}</a>
+                    {% else %}
+                    <a class="badge overdue cell-filter" href="{% querystring priority="overdue" page=None %}">Просрочено · {{ item.overdue_count }}</a>
+                    {% endif %}
+                {% elif item.object_rank == 0 or item.object_rank == 1 %}
+                    {% if priority == "critical" %}
+                    <a class="badge critical cell-filter is-on" href="{% querystring priority=None page=None %}">Критично{% if item.critical_count %} · {{ item.critical_count }}{% endif %}</a>
+                    {% else %}
+                    <a class="badge critical cell-filter" href="{% querystring priority="critical" page=None %}">Критично{% if item.critical_count %} · {{ item.critical_count }}{% endif %}</a>
+                    {% endif %}
+                {% elif item.object_rank == 2 %}
+                    {% if priority == "warning" %}
+                    <a class="badge warning cell-filter is-on" href="{% querystring priority=None page=None %}">21–30 дней</a>
+                    {% else %}
+                    <a class="badge warning cell-filter" href="{% querystring priority="warning" page=None %}">21–30 дней</a>
+                    {% endif %}
+                {% elif item.object_rank == 3 %}
+                    {% if priority == "planned" %}
+                    <a class="badge ok cell-filter is-on" href="{% querystring priority=None page=None %}">В плане</a>
+                    {% else %}
+                    <a class="badge ok cell-filter" href="{% querystring priority="planned" page=None %}">В плане</a>
+                    {% endif %}
+                {% else %}
+                    {% if priority == "none" %}
+                    <a class="badge outline cell-filter is-on" href="{% querystring priority=None page=None %}">Без срока</a>
+                    {% else %}
+                    <a class="badge outline cell-filter" href="{% querystring priority="none" page=None %}">Без срока</a>
+                    {% endif %}
+                {% endif %}
+            </td>
+            <td>
+                {% if item.nearest_deadline %}
+                    {% with iso=item.nearest_deadline|date:"Y-m-d" %}
+                    {% if deadline == iso %}
+                    <a class="cell-filter is-on" href="{% querystring deadline=None page=None %}">{{ item.nearest_deadline|date:"d.m.Y" }}</a>
+                    {% else %}
+                    <a class="cell-filter" href="{% querystring deadline=iso page=None %}">{{ item.nearest_deadline|date:"d.m.Y" }}</a>
+                    {% endif %}
+                    {% endwith %}
+                {% else %}—{% endif %}
+            </td>
+            <td>
+                {% if item.region %}
+                    {% if region == item.region %}
+                    <a class="cell-filter is-on" href="{% querystring region=None page=None %}">{{ item.region }}</a>
+                    {% else %}
+                    <a class="cell-filter" href="{% querystring region=item.region page=None %}">{{ item.region }}</a>
+                    {% endif %}
+                {% else %}—{% endif %}
+            </td>
+            <td>
+                {% if item.object_type %}
+                    {% if object_type == item.object_type %}
+                    <a class="cell-filter is-on" href="{% querystring object_type=None page=None %}">{{ item.object_type }}</a>
+                    {% else %}
+                    <a class="cell-filter" href="{% querystring object_type=item.object_type page=None %}">{{ item.object_type }}</a>
+                    {% endif %}
+                {% else %}—{% endif %}
+            </td>
+            <td>
+                {% if obligations == item.obligation_count|stringformat:"s" %}
+                <a class="badge outline cell-filter is-on" href="{% querystring obligations=None page=None %}">{{ item.obligation_count }}</a>
+                {% else %}
+                <a class="badge outline cell-filter" href="{% querystring obligations=item.obligation_count page=None %}">{{ item.obligation_count }}</a>
+                {% endif %}
+            </td>
+            <td>
+                {% with order=item.current_order %}
+                {% if order %}
+                    {% if order.order_number %}<div>№{{ order.order_number }}</div>{% endif %}
+                    <div class="cell-sub">{% if order.issued_date %}{{ order.issued_date|date:"d.m.Y" }}{% endif %}{% if order.valid_until %}{% if order.issued_date %} · {% endif %}до {{ order.valid_until|date:"d.m.Y" }}{% endif %}</div>
+                {% else %}—{% endif %}
+                {% endwith %}
+            </td>
+            <td><a class="link-arrow" href="{% url 'object_detail' item.pk %}">Открыть {% include "includes/icon.html" with name="arrow-right" %}</a></td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% include "heritage/_pagination.html" with page=page %}
+{% else %}
+<div class="panel empty-state" style="margin-top: 16px;">
+    {% include "includes/icon.html" with name="objects" %}
+    <p>Объектов по фильтру нет.</p>
+</div>
+{% endif %}
+{% endblock %}

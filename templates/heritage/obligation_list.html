@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Обязательства · ОКН.Инспектор{% endblock %}
+{% block page_title %}Охранные обязательства{% endblock %}
+{% block page_kicker %}Сроки и требования{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Обязательства</h1>
+        <p>Найдено: {{ total }}. По умолчанию — действующие приказы с 2021 года. Конец действия считается как дата приказа плюс 5 лет.</p>
+    </div>
+    <div class="head-actions">
+        <a class="button button-primary" href="{% url 'document_list' %}">{% include "includes/icon.html" with name="upload" %}Загрузить документ</a>
+    </div>
+</div>
+
+<form method="get" class="filters filters-advanced">
+    <p class="filter-wide"><label><span>Поиск</span><input type="search" name="q" value="{{ form.q.value|default:'' }}" placeholder="Объект, требование, цитата"></label></p>
+    <p><label><span>Статус</span>{{ form.status }}</label></p>
+    <p><label><span>Приоритет</span>{{ form.priority }}</label></p>
+    <p><label><span>Показывать</span>{{ form.show }}</label></p>
+    <p><label><span>Состояние</span>{{ form.condition }}</label></p>
+    <p><label><span>Вид объекта</span><input type="text" name="kind" value="{{ form.kind.value|default:'' }}" placeholder="памятник"></label></p>
+    <p><label><span>Регион</span><input type="text" name="region" value="{{ form.region.value|default:'' }}" placeholder="Новгородская область"></label></p>
+    <p><label><span>Тип объекта</span><input type="text" name="object_type" value="{{ form.object_type.value|default:'' }}" placeholder="церковь"></label></p>
+    <p><label><span>Срок от</span>{{ form.deadline_from }}</label></p>
+    <p><label><span>Срок до</span>{{ form.deadline_to }}</label></p>
+    <p><label><span>Сортировка</span>{{ form.sort }}</label></p>
+    <p><label><span>Актуальность</span>{{ form.legal }}</label></p>
+    <p><label><span>Период</span>{{ form.scope }}</label></p>
+    <p class="gap8" style="grid-column: span 2;">
+        <button class="button button-primary" type="submit">{% include "includes/icon.html" with name="filter" %}Применить</button>
+        <a class="button button-ghost" href="{% url 'obligation_list' %}">Сброс</a>
+    </p>
+</form>
+
+<div class="chips" style="margin: 14px 0;">
+    <a class="chip {% if form.legal.value != 'inactive' and form.legal.value != 'all' and form.scope.value != 'all' %}is-active{% endif %}" href="{% url 'obligation_list' %}">Действующие с 2021</a>
+    <a class="chip {% if form.legal.value == 'inactive' %}is-active{% endif %}" href="{% url 'obligation_list' %}?legal=inactive">Неактуальные</a>
+    <a class="chip {% if form.scope.value == 'all' and form.legal.value == 'all' %}is-active{% endif %}" href="{% url 'obligation_list' %}?legal=all&amp;scope=all">Все приказы</a>
+    <a class="chip {% if form.show.value == 'all' %}is-active{% endif %}" href="{% url 'obligation_list' %}?show=all">Все статусы</a>
+    <a class="chip {% if form.status.value == 'draft' %}is-active{% endif %}" href="{% url 'obligation_list' %}?status=draft">Черновики</a>
+    <a class="chip {% if form.status.value == 'confirmed' %}is-active{% endif %}" href="{% url 'obligation_list' %}?status=confirmed">Подтверждённые</a>
+    <a class="chip {% if form.status.value == 'edited' %}is-active{% endif %}" href="{% url 'obligation_list' %}?status=edited">Исправленные</a>
+    <a class="chip {% if form.status.value == 'completed' %}is-active{% endif %}" href="{% url 'obligation_list' %}?status=completed">Выполненные</a>
+    <a class="chip {% if form.status.value == 'rejected' %}is-active{% endif %}" href="{% url 'obligation_list' %}?status=rejected">Отклонённые</a>
+</div>
+
+{% if page.object_list %}
+<div class="table-wrap">
+    <table>
+        <thead><tr><th>Приказ</th><th>Название</th><th>Адрес</th><th>Категория</th><th>Проектные работы</th><th>Производственные работы</th><th>Действует до</th><th></th></tr></thead>
+        <tbody>
+        {% for item in page.object_list %}
+        <tr>
+            <td>
+                <a class="cell-main" href="{% url 'obligation_detail' item.pk %}">{% if item.order_number %}№{{ item.order_number }}{% else %}без номера{% endif %}</a>
+                <div class="cell-sub">{% if item.issued_date %}{{ item.issued_date|date:"d.m.Y" }}{% else %}дата не указана{% endif %}</div>
+            </td>
+            <td>
+                <a class="cell-main" href="{% url 'obligation_detail' item.pk %}">{{ item.object.name }}</a>
+                <div class="cell-sub">{% if item.object.registration_number %}рег. {{ item.object.registration_number }}{% else %}рег. номер не указан{% endif %}</div>
+            </td>
+            <td>{{ item.object.address|default:"—" }}</td>
+            <td>
+                {{ item.object.category|default:"—" }}
+                {% if item.object.kind %}<div class="cell-sub">{{ item.object.kind }}</div>{% endif %}
+            </td>
+            <td>
+                {% if item.project_works_date %}
+                <span class="timer-label timer-{{ item.project_works_traffic }}">{{ item.project_works_label }}</span>
+                {% else %}
+                <span class="muted">{{ item.project_works_label }}</span>
+                {% endif %}
+            </td>
+            <td>
+                {% if item.production_works_date %}
+                <span class="timer-label timer-{{ item.production_works_traffic }}">{{ item.production_works_label }}</span>
+                {% else %}
+                <span class="muted">{{ item.production_works_label }}</span>
+                {% endif %}
+            </td>
+            <td>
+                {% if item.valid_until %}
+                <span class="timer-label timer-{{ item.valid_until_traffic }}">{{ item.valid_until|date:"d.m.Y" }}</span>
+                {% else %}
+                <span class="muted">—</span>
+                {% endif %}
+                <div><span class="badge legal-{{ item.legal_status }}">{{ item.get_legal_status_display }}</span></div>
+            </td>
+            <td>
+                <a class="link-arrow" href="{% url 'obligation_detail' item.pk %}">Открыть {% include "includes/icon.html" with name="arrow-right" %}</a>
+                <div class="cell-sub"><a href="{% url 'document_detail' item.document.pk %}">{{ item.document.filename|default:"Документ" }}</a></div>
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% include "heritage/_pagination.html" with page=page %}
+{% else %}
+<div class="panel empty-state">
+    {% include "includes/icon.html" with name="obligations" %}
+    <p>Обязательств по фильтру нет.</p>
+    <a class="button button-primary" href="{% url 'document_list' %}">Загрузить документ</a>
+</div>
+{% endif %}
+{% endblock %}

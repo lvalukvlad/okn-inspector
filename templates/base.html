@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}ОКН.Инспектор{% endblock %}</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('okn.theme');
+          if (saved === 'dark' || saved === 'light') {
+            document.documentElement.dataset.theme = saved;
+          }
+        } catch (e) {}
+      })();
+    </script>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+{% include "includes/icons.html" %}
+<div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+        <a class="brand" href="{% url 'dashboard' %}">
+            <span class="brand-mark">{% include "includes/icon.html" with name="shield" %}</span>
+            <span class="brand-text">ОКН<small>Инспектор</small></span>
+        </a>
+
+        <nav class="side-nav" aria-label="Основная навигация">
+            <a class="nav-link {% if request.resolver_match.url_name == 'dashboard' %}is-active{% endif %}" href="{% url 'dashboard' %}">
+                {% include "includes/icon.html" with name="dashboard" %}<span>Обзор</span>
+            </a>
+            <a class="nav-link {% if request.resolver_match.url_name == 'document_list' or request.resolver_match.url_name == 'document_detail' %}is-active{% endif %}" href="{% url 'document_list' %}">
+                {% include "includes/icon.html" with name="documents" %}<span>Документы</span>
+            </a>
+            <a class="nav-link {% if request.resolver_match.url_name == 'object_list' or request.resolver_match.url_name == 'object_detail' %}is-active{% endif %}" href="{% url 'object_list' %}">
+                {% include "includes/icon.html" with name="objects" %}<span>Объекты</span>
+            </a>
+            <a class="nav-link {% if request.resolver_match.url_name == 'obligation_list' or request.resolver_match.url_name == 'obligation_detail' %}is-active{% endif %}" href="{% url 'obligation_list' %}">
+                {% include "includes/icon.html" with name="obligations" %}<span>Обязательства</span>
+            </a>
+            <a class="nav-link {% if request.resolver_match.url_name == 'map' %}is-active{% endif %}" href="{% url 'map' %}">
+                {% include "includes/icon.html" with name="map" %}<span>Карта</span>
+            </a>
+            <a class="nav-link {% if request.resolver_match.url_name == 'calendar' %}is-active{% endif %}" href="{% url 'calendar' %}">
+                {% include "includes/icon.html" with name="calendar" %}<span>Календарь</span>
+            </a>
+            <a class="nav-link {% if request.resolver_match.url_name == 'notice_list' %}is-active{% endif %}" href="{% url 'notice_list' %}">
+                {% include "includes/icon.html" with name="clock" %}<span>Напоминания{% if notice_count %} · {{ notice_count }}{% endif %}</span>
+            </a>
+            <a class="nav-link {% if request.resolver_match.url_name == 'archive_list' %}is-active{% endif %}" href="{% url 'archive_list' %}">
+                {% include "includes/icon.html" with name="documents" %}<span>Архив</span>
+            </a>
+        </nav>
+
+        <div class="sidebar-foot">
+            <div class="user-card">
+                <span class="user-avatar">{{ user.get_username|slice:":1"|upper }}</span>
+                <div class="user-meta">
+                    <strong>{{ user.get_username }}</strong>
+                    <span>сотрудник</span>
+                </div>
+                <form method="post" action="{% url 'logout' %}">
+                    {% csrf_token %}
+                    <button class="icon-button" type="submit" title="Выйти" aria-label="Выйти">
+                        {% include "includes/icon.html" with name="logout" %}
+                    </button>
+                </form>
+            </div>
+        </div>
+    </aside>
+
+    <div class="app-main">
+        <header class="topbar">
+            <button class="icon-button menu-toggle" type="button" data-menu-toggle aria-label="Меню">
+                {% include "includes/icon.html" with name="menu" %}
+            </button>
+            <div class="topbar-title">
+                <span class="topbar-kicker">{% block page_kicker %}Инспекция объектов культурного наследия{% endblock %}</span>
+                <h1>{% block page_title %}Обзор{% endblock %}</h1>
+            </div>
+            <form class="global-search" method="get" action="{% url 'obligation_list' %}">
+                {% include "includes/icon.html" with name="search" %}
+                <input type="search" name="q" placeholder="Найти объект, требование, цитату…" value="{{ request.GET.q|default:'' }}">
+            </form>
+            <div class="topbar-actions">
+                {% block topbar_actions %}
+                <a class="button" href="{% url 'notice_list' %}">
+                    {% include "includes/icon.html" with name="clock" %}<span>Напоминания{% if notice_count %} · {{ notice_count }}{% endif %}</span>
+                </a>
+                <a class="button button-primary" href="{% url 'document_list' %}">
+                    {% include "includes/icon.html" with name="upload" %}<span>Загрузить</span>
+                </a>
+                {% endblock %}
+                <button class="icon-button theme-toggle" type="button" data-theme-toggle aria-label="Сменить тему">
+                    <span class="theme-icon-light">{% include "includes/icon.html" with name="moon" %}</span>
+                    <span class="theme-icon-dark">{% include "includes/icon.html" with name="sun" %}</span>
+                </button>
+            </div>
+        </header>
+
+        <main class="content">
+            {% if messages %}
+            <div class="toast-stack">
+                {% for message in messages %}
+                <div class="toast {{ message.tags }}" role="status">
+                    <span class="toast-dot"></span>
+                    <span>{{ message }}</span>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+</div>
+
+<nav class="mobile-tabs" aria-label="Мобильная навигация">
+    <a class="{% if request.resolver_match.url_name == 'dashboard' %}is-active{% endif %}" href="{% url 'dashboard' %}">{% include "includes/icon.html" with name="dashboard" %}<span>Обзор</span></a>
+    <a class="{% if request.resolver_match.url_name == 'document_list' or request.resolver_match.url_name == 'document_detail' %}is-active{% endif %}" href="{% url 'document_list' %}">{% include "includes/icon.html" with name="documents" %}<span>Документы</span></a>
+    <a class="{% if request.resolver_match.url_name == 'obligation_list' or request.resolver_match.url_name == 'obligation_detail' %}is-active{% endif %}" href="{% url 'obligation_list' %}">{% include "includes/icon.html" with name="obligations" %}<span>Сроки</span></a>
+    <a class="{% if request.resolver_match.url_name == 'notice_list' %}is-active{% endif %}" href="{% url 'notice_list' %}">{% include "includes/icon.html" with name="clock" %}<span>Напоминания</span></a>
+</nav>
+
+<script src="{% static 'js/app.js' %}"></script>
+{% block extra_js %}{% endblock %}
+</body>
+</html>

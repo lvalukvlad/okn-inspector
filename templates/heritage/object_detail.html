@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}{{ object.name }} · ОКН.Инспектор{% endblock %}
+{% block page_title %}Карточка объекта{% endblock %}
+{% block page_kicker %}Объекты / {{ object.name }}{% endblock %}
+
+{% block content %}
+<div class="doc-header">
+    <div>
+        <span class="eyebrow">Объект культурного наследия</span>
+        <h1>{{ object.name }}</h1>
+        <p class="muted">{{ object.address|default:"адрес не указан" }}</p>
+        <p class="muted">{% if object.registration_number %}Рег. номер {{ object.registration_number }}{% else %}Регистрационный номер не указан{% endif %}{% if object.category %} · {{ object.category }}{% endif %}</p>
+    </div>
+    <div class="head-actions">
+        <span class="badge outline">{{ object.region|default:"регион не указан" }}</span>
+        <span class="badge outline">{{ object.object_type|default:"тип не указан" }}</span>
+    </div>
+</div>
+
+<div class="stats">
+    <div class="stat-card">
+        <span class="stat-icon">{% include "includes/icon.html" with name="obligations" %}</span>
+        <div class="stat-num">{{ object.obligations.count }}</div>
+        <div class="stat-label">обязательств</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">{% include "includes/icon.html" with name="objects" %}</span>
+        <div class="stat-num">{{ object.category|default:"—" }}</div>
+        <div class="stat-label">категория охраны</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">{% include "includes/icon.html" with name="map-pin" %}</span>
+        <div class="stat-num">{% if object.place_label %}{{ object.place_label }}{% elif object.lat and object.lon %}точка{% else %}—{% endif %}</div>
+        <div class="stat-label">точка на карте</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">{% include "includes/icon.html" with name="building" %}</span>
+        <div class="stat-num">{{ object.kind|default:"—" }}</div>
+        <div class="stat-label">вид объекта</div>
+    </div>
+</div>
+
+<section class="panel">
+    <div class="panel-header">
+        <div>
+            <h2>Действующие обязательства</h2>
+            <p>Сроки проектных и производственных работ</p>
+        </div>
+    </div>
+    {% if obligations %}
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Приказ</th><th>Проектные</th><th>Производственные</th><th>Ближайший срок</th><th>Приоритет</th><th></th></tr></thead>
+            <tbody>
+            {% for item in obligations %}
+            <tr>
+                <td class="cell-main">№{{ item.order_number|default:"—" }}<div class="cell-sub">{{ item.get_legal_status_display }}</div></td>
+                <td><span class="timer-label timer-{{ item.project_works_traffic }}">{{ item.project_works_label }}</span></td>
+                <td><span class="timer-label timer-{{ item.production_works_traffic }}">{{ item.production_works_label }}</span></td>
+                <td>
+                    {% if item.deadline %}
+                    <span class="timer-label timer-{{ item.urgency }}">{{ item.deadline|date:"d.m.Y" }} · {{ item.days_left_label }}</span>
+                    {% else %}
+                    {{ item.deadline_raw|default:"—" }}
+                    {% endif %}
+                </td>
+                <td><span class="badge {{ item.priority_bucket }}">{{ item.priority_label }}</span></td>
+                <td><a class="link-arrow" href="{% url 'obligation_detail' item.pk %}">Открыть {% include "includes/icon.html" with name="arrow-right" %}</a></td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+        {% include "includes/icon.html" with name="obligations" %}
+        <p>У объекта пока нет обязательств.</p>
+    </div>
+    {% endif %}
+</section>
+
+<section class="panel" style="margin-top: 18px;">
+    <div class="panel-header">
+        <div>
+            <h2>Прежние приказы</h2>
+            <p>Утратившие силу, заменённые и с истёкшим сроком действия</p>
+        </div>
+    </div>
+    {% if history %}
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Приказ</th><th>Статус</th><th>Дата и основание</th><th></th></tr></thead>
+            <tbody>
+            {% for item in history %}
+            <tr>
+                <td>№{{ item.order_number|default:"—" }}</td>
+                <td>{{ item.get_legal_status_display }}</td>
+                <td>{{ item.voided_on|date:"d.m.Y"|default:"—" }}{% if item.void_reason %} · {{ item.void_reason }}{% endif %}</td>
+                <td><a class="link-arrow" href="{% url 'obligation_detail' item.pk %}">Открыть {% include "includes/icon.html" with name="arrow-right" %}</a></td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p class="small muted">Прежних приказов нет.</p>
+    {% endif %}
+</section>
+{% endblock %}

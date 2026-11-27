@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Документы · ОКН.Инспектор{% endblock %}
+{% block page_title %}Документы{% endblock %}
+{% block page_kicker %}Источники данных{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Документы</h1>
+    </div>
+    <div class="head-actions">
+        <span class="badge outline">{% include "includes/icon.html" with name="documents" %} {{ documents|length }} в базе</span>
+    </div>
+</div>
+
+<section class="panel">
+    <div class="panel-header">
+        <div>
+            <h2>Загрузить документ</h2>
+            <p>Только PDF</p>
+        </div>
+    </div>
+    <form method="post" enctype="multipart/form-data" class="upload-panel">
+        {% csrf_token %}
+        <label class="dropzone" data-dropzone>
+            {{ form.file }}
+            {% include "includes/icon.html" with name="upload" %}
+            <strong data-file-name>Перетащите файл сюда или выберите</strong>
+            <span>До 25 МБ. Скан без текстового слоя читается локально. Сроки подтвердите на карточке.</span>
+        </label>
+        <div class="upload-side">
+            <label class="field">
+                <span>Тип документа</span>
+                {{ form.document_type }}
+            </label>
+            {% if form.errors %}
+            <div class="form-error">{{ form.errors }}</div>
+            {% endif %}
+            <div class="upload-note">
+                <strong>Что произойдёт дальше</strong>
+                Документ попадёт в PostgreSQL, чанки — в Chroma. Extraction создаст черновики обязательств.
+            </div>
+            <button class="button button-primary button-wide" type="submit">
+                {% include "includes/icon.html" with name="upload" %}Загрузить
+            </button>
+        </div>
+    </form>
+</section>
+
+<section class="panel" style="margin-top: 18px;">
+    <div class="panel-header" style="padding: 0 2px;">
+        <div>
+            <h2>Все документы</h2>
+        </div>
+    </div>
+    {% if documents %}
+    <div class="doc-feed">
+        {% for doc in documents %}
+        <a class="doc-feed-item" href="{% url 'document_detail' doc.pk %}">
+            <div>
+                <div class="doc-feed-title">{{ doc.filename|default:doc.doc_id }}</div>
+                {% with order=doc.primary_obligation %}
+                {% if order %}
+                <div class="cell-sub">{% if order.order_number %}№{{ order.order_number }}{% endif %}{% if order.issued_date %}{% if order.order_number %} · {% endif %}{{ order.issued_date|date:"d.m.Y" }}{% endif %}{% if order.valid_until %}{% if order.order_number or order.issued_date %} · {% endif %}до {{ order.valid_until|date:"d.m.Y" }}{% endif %}</div>
+                {% endif %}
+                {% endwith %}
+            </div>
+            <div class="doc-feed-meta">
+                <span>{{ doc.uploaded_at|date:"d.m.Y" }}</span>
+                <span class="badge {{ doc.status }}">{{ doc.get_status_display }}</span>
+            </div>
+        </a>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="panel empty-state">
+        {% include "includes/icon.html" with name="documents" %}
+        <p>В базе пока нет документов.</p>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

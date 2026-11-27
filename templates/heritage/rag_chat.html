@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}RAG-чат · ОКН.Инспектор{% endblock %}
+{% block page_title %}RAG-чат{% endblock %}
+{% block page_kicker %}Вопросы по документам{% endblock %}
+{% block topbar_actions %}
+<a class="button button-ghost" href="{% url 'document_list' %}">{% include "includes/icon.html" with name="documents" %}<span>Документы</span></a>
+{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Спросите документы</h1>
+        <p>Ответ строится только по загруженным охранным обязательствам. Каждый факт — с цитатой и страницей.</p>
+    </div>
+    <div class="head-actions">
+        <span class="badge outline">{% include "includes/icon.html" with name="chat" %} RAG + DeepSeek</span>
+    </div>
+</div>
+
+<div class="chat-layout">
+    <section class="panel chat-panel">
+        <div class="chat-thread">
+            {% if question %}
+            <div class="chat-bubble user">{{ question }}</div>
+            {% endif %}
+
+            {% if error %}
+            <div class="toast error" style="position: static; width: auto;">
+                <span class="toast-dot"></span><span>{{ error }}</span>
+            </div>
+            {% elif result %}
+            <div class="chat-bubble assistant">
+                <div class="answer">{{ result.answer.answer }}</div>
+                {% if result.answer.warnings %}
+                <div class="small muted" style="margin-top: 10px;">
+                    {% for warning in result.answer.warnings %}{{ warning }}{% if not forloop.last %}<br>{% endif %}{% endfor %}
+                </div>
+                {% endif %}
+            </div>
+
+            {% if result.answer.citations %}
+            <div class="citations">
+                <span class="eyebrow">Источники</span>
+                {% for citation in result.answer.citations %}
+                <div class="citation">
+                    <div class="citation-top">
+                        {% include "includes/icon.html" with name="documents" %}
+                        {{ citation.doc_id }}{% if citation.page is not None %} · стр. {{ citation.page }}{% endif %}
+                    </div>
+                    <div class="citation-quote">{{ citation.quote }}</div>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            {% if result.chunks %}
+            <details class="chunks">
+                <summary>Показать найденные чанки ({{ result.chunks|length }})</summary>
+                {% for chunk in result.chunks %}
+                <div class="citation" style="margin-top: 10px;">
+                    <div class="citation-top">
+                        {{ chunk.doc_id }}{% if chunk.page is not None %} · стр. {{ chunk.page }}{% endif %}
+                        {% if chunk.section %} · {{ chunk.section }}{% endif %}
+                        {% if chunk.score is not None %} · score {{ chunk.score|floatformat:3 }}{% endif %}
+                    </div>
+                    <div class="citation-quote">{{ chunk.text }}</div>
+                </div>
+                {% endfor %}
+            </details>
+            {% endif %}
+            {% else %}
+            <div class="empty-state" style="margin: auto 0;">
+                {% include "includes/icon.html" with name="chat" %}
+                <h3 style="margin-top: 8px;">Задайте первый вопрос</h3>
+                <p>Например: «Какие требования по фасаду и в какой срок?»</p>
+            </div>
+            {% endif %}
+        </div>
+
+        <form method="post" class="chat-form">
+            {% csrf_token %}
+            <label style="flex: 1;">
+                <span>Вопрос</span>
+                <textarea name="question" rows="2" data-autosize placeholder="Спросите о требованиях, сроках, ответственном или цитате…">{{ question }}</textarea>
+            </label>
+            <label style="min-width: 180px;">
+                <span>Документ</span>
+                <select name="doc_id">
+                    <option value="">Все документы</option>
+                    {% for doc in documents %}
+                    <option value="{{ doc.doc_id }}">{{ doc.doc_id }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <button class="button button-primary" type="submit">{% include "includes/icon.html" with name="arrow-right" %}Спросить</button>
+        </form>
+    </section>
+
+    <aside class="panel">
+        <div class="panel-header">
+            <div>
+                <h2>Подсказки</h2>
+                <p>Начните с типовых вопросов инспектора</p>
+            </div>
+        </div>
+        <div class="suggestions">
+            <button class="suggestion" type="button" data-suggest="Какие требования по фасаду и в какой срок?">Какие требования по фасаду и в какой срок?</button>
+            <button class="suggestion" type="button" data-suggest="Кто ответственный за выполнение обязательства?">Кто ответственный за выполнение обязательства?</button>
+            <button class="suggestion" type="button" data-suggest="Какие работы нужно выполнить до 31.12.2026?">Какие работы нужно выполнить до 31.12.2026?</button>
+            <button class="suggestion" type="button" data-suggest="Что сказано про консервацию и реставрацию?">Что сказано про консервацию и реставрацию?</button>
+        </div>
+        <div class="upload-note" style="margin-top: 16px;">
+            <strong>Как это работает</strong>
+            Вопрос → поиск по чанкам в Chroma → ответ DeepSeek только по найденному контексту → проверка цитат.
+        </div>
+    </aside>
+</div>
+{% endblock %}

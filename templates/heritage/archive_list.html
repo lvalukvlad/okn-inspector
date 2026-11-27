@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Архив · ОКН.Инспектор{% endblock %}
+{% block page_title %}Архив{% endblock %}
+{% block page_kicker %}Приказы вне текущего контроля{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Архив</h1>
+        <p>Найдено: {{ total }}. Эти приказы не попадают в обычный поиск, сортировку и новые напоминания.</p>
+    </div>
+</div>
+
+<form method="get" class="filters filters-archive">
+    <p class="filter-wide"><label><span>Поиск</span><input type="search" name="q" value="{{ q }}" placeholder="Объект, номер приказа, основание"></label></p>
+    <p class="gap8">
+        <button class="button button-primary" type="submit">Найти</button>
+        <a class="button button-ghost" href="{% url 'archive_list' %}">Сброс</a>
+    </p>
+</form>
+
+<section class="panel">
+    {% if page.object_list %}
+    <div class="doc-feed">
+        {% for item in page.object_list %}
+        <a class="doc-feed-item" href="{% url 'obligation_detail' item.pk %}">
+            <div>
+                <div class="doc-feed-title">{{ item.object.name }}</div>
+                <div class="cell-sub">№{{ item.order_number|default:"—" }} · {{ item.get_legal_status_display }}{% if item.void_reason %} · {{ item.void_reason }}{% endif %}</div>
+            </div>
+            <div class="doc-feed-meta">
+                <span>{% if item.voided_on %}{{ item.voided_on|date:"d.m.Y" }}{% else %}{{ item.issued_date|date:"d.m.Y" }}{% endif %}</span>
+                {% if item.document.file %}
+                <span>PDF сохранён</span>
+                {% endif %}
+            </div>
+        </a>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state">
+        <p>В архиве ничего нет.</p>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

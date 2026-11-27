@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Карта · ОКН.Инспектор{% endblock %}
+{% block page_title %}Карта объектов{% endblock %}
+{% block page_kicker %}Новгородская область{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Карта</h1>
+    </div>
+    <div class="head-actions">
+        <span class="badge outline">{{ points|length }} на карте</span>
+        <span class="badge outline">{{ rows|length }} в выборке</span>
+    </div>
+</div>
+
+<form method="get" class="filters filters-map">
+    <p><label><span>Регион</span><input type="text" name="region" value="{{ form.region.value|default:'' }}" placeholder="Великий Новгород" list="map-regions"></label></p>
+    <p><label><span>Тип объекта</span><input type="text" name="object_type" value="{{ form.object_type.value|default:'' }}" placeholder="церковь" list="map-types"></label></p>
+    <p><label><span>Срок</span>{{ form.forecast }}</label></p>
+    <p class="gap8">
+        <button class="button button-primary" type="submit">{% include "includes/icon.html" with name="filter" %}Применить</button>
+        <a class="button button-ghost" href="{% url 'map' %}">Сброс</a>
+    </p>
+</form>
+<datalist id="map-regions">{% for region in regions %}<option value="{{ region }}">{% endfor %}</datalist>
+<datalist id="map-types">{% for object_type in object_types %}<option value="{{ object_type }}">{% endfor %}</datalist>
+
+<div class="map-legend">
+    <span><i class="map-swatch map-pin-overdue"></i>просрочено</span>
+    <span><i class="map-swatch map-pin-critical"></i>до 20 дней</span>
+    <span><i class="map-swatch map-pin-warning"></i>21–30 дней</span>
+    <span><i class="map-swatch map-pin-ok"></i>больше 30 дней</span>
+    <span><i class="map-swatch map-pin-none"></i>без срока</span>
+</div>
+
+<div class="map-layout">
+    <section class="panel map-panel">
+        <div class="map-stage" data-map>
+            <div class="map-tiles" data-map-tiles></div>
+            <div class="map-markers" data-map-markers></div>
+            <div class="map-controls">
+                <button type="button" data-map-zoom="in" aria-label="Приблизить">+</button>
+                <button type="button" data-map-zoom="out" aria-label="Отдалить">−</button>
+            </div>
+            <p class="map-attribution">© OpenStreetMap France</p>
+            {% if not points %}
+            <div class="map-empty">Нет объектов с координатами в этой выборке.</div>
+            {% endif %}
+        </div>
+    </section>
+    <aside class="panel">
+        <div class="panel-header">
+            <div>
+                <h2>Объекты</h2>
+                <p>Клик по точке или строке открывает карточку</p>
+            </div>
+        </div>
+        {% if rows %}
+        <div class="map-list">
+            {% for row in rows %}
+            <a class="map-list-item" href="{% url 'object_detail' row.object.pk %}">
+                <span class="map-swatch map-pin-{{ row.traffic }}"></span>
+                <span>
+                    <strong>{{ row.object.name }}</strong>
+                    {% if row.order %}
+                    <span class="cell-sub">{% if row.order.order_number %}№{{ row.order.order_number }}{% endif %}{% if row.order.issued_date %}{% if row.order.order_number %} · {% endif %}{{ row.order.issued_date|date:"d.m.Y" }}{% endif %}{% if row.order.valid_until %}{% if row.order.order_number or row.order.issued_date %} · {% endif %}до {{ row.order.valid_until|date:"d.m.Y" }}{% endif %}</span>
+                    {% endif %}
+                    <span class="cell-sub">{{ row.traffic_label }}{% if row.object.place_label %} · {{ row.object.place_label }}{% elif not row.has_coords %} · нет координат{% endif %}</span>
+                </span>
+            </a>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <p>По фильтру ничего не найдено.</p>
+        </div>
+        {% endif %}
+    </aside>
+</div>
+{{ points|json_script:"map-points" }}
+{% endblock %}
+{% block extra_js %}
+<script src="{% static 'js/map.js' %}"></script>
+{% endblock %}

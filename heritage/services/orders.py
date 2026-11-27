@@ -1,0 +1,669 @@
+"""Приказы: разбор карточки сайта, сроки работ и сохранение по рег. номеру."""
+
+from __future__ import annotations
+
+import csv
+import re
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+
+from django.db import transaction
+from django.utils import timezone
+
+from heritage.demo_catalog import AUTHORITY
+from heritage.models import (
+    NO_NEED_TEXT,
+    Document,
+    DocumentStatus,
+    HeritageObject,
+    LegalStatus,
+    Obligation,
+    ObligationStatus,
+    is_no_need,
+)
+
+MATERIALS = Path("/home/ubuntuuser/Desktop/OKN/materials")
+DEFAULT_MANIFEST = MATERIALS / "corpus" / "manifest.csv"
+ORDER_YEARS = 5
+
+_SPACE_RE = re.compile(r"\s+")
+_NAME_RE = re.compile(r"«([^»]+)»")
+_ADDRESS_RE = re.compile(
+    r"по адресу(?:\s*\([^)]*\))?\s*:\s*(.+)$",
+    re.IGNORECASE,
+)
+_CATEGORY_RE = re.compile(
+    r"(федерального|регионального|местного(?:\s*\([^)]*\))?)\s+значения",
+    re.IGNORECASE,
+)
+_KIND_RE = re.compile(r"значения\s*\(([^)]+)\)", re.IGNORECASE)
+_ORDER_DATE_RE = re.compile(r"Приказ\s+от\s+(\d{2}\.\d{2}\.\d{4})", re.IGNORECASE)
+_ORDER_NUMBER_RE = re.compile(r"№\s*(\d+)")
+_DATE_FORMATS = ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y")
+
+
+@dataclass
+class ParsedTitle:
+    name: str
+    address: str
+    category: str
+    level: str
+    kind: str
+    issued_date: date | None
+
+
+@dataclass
+class OrderMatch:
+    mode: str
+    heritage_object: HeritageObject | None = None
+    obligation: Obligation | None = None
+    previous: list[Obligation] | None = None
+
+    @property
+    def hint(self) -> str:
+        if self.mode == "missing_reg":
+            return (
+                "Регистрационный номер не указан. Совпадение проверить нельзя, "
+                "карточка сохранится как новый объект."
+            )
+        if self.mode == "update" and self.obligation is not None:
+            number = self.obligation.order_number or "без номера"
+            return f"Найден приказ №{number} с тем же регистрационным номером. «Сохранить» обновит эту карточку."
+        if self.mode == "branch" and self.heritage_object is not None:
+            numbers = ", ".join(
+                item.order_number or "без номера" for item in (self.previous or [])
+            )
+            return (
+                f"Объект «{self.heritage_object.name}» уже есть. "
+                f"Действующий приказ: №{numbers or '—'}. "
+                "«Сохранить как новый» добавит приказ и отметит предыдущий неактуальным."
+            )
+        if self.heritage_object is None:
+            return "Объекта с таким регистрационным номером нет. «Сохранить» создаст новую карточку."
+        return "«Сохранить» запишет приказ на найденный объект."
+
+
+class OrderConflict(Exception):
+    def __init__(self, message: str, match: OrderMatch):
+        super().__init__(message)
+        self.match = match
+
+
+def add_years(value: date, years: int = ORDER_YEARS) -> date:
+    try:
+        return value.replace(year=value.year + years)
+    except ValueError:
+        return value.replace(year=value.year + years, day=28)
+
+
+def number_from_title(title: str) -> str:
+    """Первый номер вида «№ 123» в названии. Пустая строка, если его нет."""
+    match = _ORDER_NUMBER_RE.search(title or "")
+    return match.group(1) if match else ""
+
+
+def backfill_order_numbers() -> int:
+    """Заполнить пустой номер из названия. Уже записанный номер не меняется."""
+    updated = 0
+    pending = Obligation.objects.filter(order_number="").exclude(site_title="")
+    for obligation in pending.iterator():
+        number = number_from_title(obligation.site_title)
+        if not number:
+            continue
+        obligation.order_number = number[:50]
+        obligation.save(update_fields=["order_number", "updated_at"])
+        updated += 1
+    return updated
+
+
+def parse_date(value: str | date | None) -> date | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    if not text or is_no_need(text):
+        return None
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(text[:10], fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def normalize_work(raw: str | None, explicit: date | None = None) -> tuple[str, date | None]:
+    text = (raw or "").strip()
+    if is_no_need(text):
+        return NO_NEED_TEXT, None
+    parsed = explicit or parse_date(text)
+    if is_no_need(raw):
+        return NO_NEED_TEXT, None
+    return text, parsed
+
+
+def parse_order_title(title: str) -> ParsedTitle:
+    text = _SPACE_RE.sub(" ", (title or "").strip())
+    name_match = _NAME_RE.search(text)
+    address_match = _ADDRESS_RE.search(text)
+    category_match = _CATEGORY_RE.search(text)
+    kind_match = _KIND_RE.search(text)
+    date_match = _ORDER_DATE_RE.search(text)
+    category_word = category_match.group(1).casefold() if category_match else ""
+    if category_word.startswith("федеральн"):
+        category, level = "федеральное", "Федеральный"
+    elif category_word.startswith("региональн"):
+        category, level = "региональное", "Региональный"
+    elif category_word.startswith("местн"):
+        category, level = "местное", "Местный"
+    else:
+        category, level = "", ""
+    kind = ""
+    if kind_match:
+        raw_kind = kind_match.group(1).strip().casefold().replace("ё", "е")
+        kind = {
+            "памятника": "памятник",
+            "памятник": "памятник",
+            "ансамбля": "ансамбль",
+            "ансамбль": "ансамбль",
+            "достопримечательного места": "достопримечательное место",
+        }.get(raw_kind, raw_kind)
+    name = name_match.group(1).strip() if name_match else ""
+    if not name:
+        name = text[:500]
+    address = address_match.group(1).strip(" .") if address_match else ""
+    return ParsedTitle(
+        name=name[:500],
+        address=address[:1000],
+        category=category,
+        level=level,
+        kind=kind[:100],
+        issued_date=parse_date(date_match.group(1)) if date_match else None,
+    )
+
+
+def apply_legal_status(obligation: Obligation, today: date | None = None) -> None:
+    today = today or timezone.localdate()
+    if obligation.issued_date:
+        obligation.valid_until = add_years(obligation.issued_date)
+    if obligation.legal_status in {LegalStatus.SUPERSEDED, LegalStatus.VOIDED}:
+        return
+    if obligation.valid_until and obligation.valid_until < today:
+        obligation.legal_status = LegalStatus.EXPIRED
+    else:
+        obligation.legal_status = LegalStatus.ACTIVE
+
+
+def void_obligation(obligation: Obligation, voided_on: date, reason: str) -> None:
+    obligation.legal_status = LegalStatus.VOIDED
+    obligation.voided_on = voided_on
+    obligation.void_reason = (reason or "").strip()
+    obligation.save(
+        update_fields=["legal_status", "voided_on", "void_reason", "updated_at"]
+    )
+
+
+def restore_obligation(obligation: Obligation, today: date | None = None) -> None:
+    if obligation.legal_status != LegalStatus.VOIDED:
+        return
+    obligation.voided_on = None
+    obligation.void_reason = ""
+    obligation.legal_status = LegalStatus.ACTIVE
+    apply_legal_status(obligation, today)
+    obligation.save(
+        update_fields=[
+            "legal_status",
+            "voided_on",
+            "void_reason",
+            "valid_until",
+            "updated_at",
+        ]
+    )
+
+
+def sync_deadline_from_works(obligation: Obligation) -> None:
+    dates = [
+        item
+        for item in (obligation.project_works_date, obligation.production_works_date)
+        if item is not None
+    ]
+    raws = [obligation.project_works_raw, obligation.production_works_raw]
+    if dates:
+        obligation.deadline = min(dates)
+        return
+    if any(is_no_need(item) for item in raws) and all(
+        is_no_need(item) or not (item or "").strip() for item in raws
+    ):
+        obligation.deadline = None
+        obligation.deadline_raw = NO_NEED_TEXT
+
+
+def match_order(registration_number: str, order_number: str) -> OrderMatch:
+    reg = (registration_number or "").strip()
+    number = (order_number or "").strip()
+    if not reg:
+        return OrderMatch(mode="missing_reg")
+    heritage_object = (
+        HeritageObject.objects.filter(registration_number__iexact=reg)
+        .order_by("created_at")
+        .first()
+    )
+    if heritage_object is None:
+        return OrderMatch(mode="new")
+    same = None
+    if number:
+        same = (
+            heritage_object.obligations.filter(order_number__iexact=number)
+            .order_by("-issued_date", "-created_at")
+            .first()
+        )
+    if same is not None:
+        return OrderMatch(mode="update", heritage_object=heritage_object, obligation=same)
+    previous = list(
+        heritage_object.obligations.filter(legal_status=LegalStatus.ACTIVE).order_by(
+            "-issued_date",
+            "-created_at",
+        )
+    )
+    return OrderMatch(
+        mode="branch",
+        heritage_object=heritage_object,
+        previous=previous,
+    )
+
+
+def _fill_object(heritage_object: HeritageObject, data: dict) -> HeritageObject:
+    name = (data.get("object_name") or "").strip()
+    if name:
+        heritage_object.name = name[:500]
+    heritage_object.address = (data.get("address") or "").strip()[:1000]
+    heritage_object.category = (data.get("category") or "").strip()[:50]
+    heritage_object.kind = (data.get("kind") or heritage_object.kind or "").strip()[:100]
+    region = (data.get("region") or "").strip()
+    if region:
+        heritage_object.region = region[:200]
+    elif not heritage_object.region:
+        heritage_object.region = "Новгородская область"
+    reg = (data.get("registration_number") or "").strip()
+    heritage_object.registration_number = reg[:120]
+    heritage_object.save()
+    return heritage_object
+
+
+def _fill_obligation(obligation: Obligation, data: dict) -> Obligation:
+    project_raw, project_date = normalize_work(
+        data.get("project_works_raw"),
+        parse_date(data.get("project_works_date")),
+    )
+    production_raw, production_date = normalize_work(
+        data.get("production_works_raw"),
+        parse_date(data.get("production_works_date")),
+    )
+    obligation.order_number = (data.get("order_number") or "").strip()[:50]
+    obligation.issued_date = parse_date(data.get("issued_date"))
+    obligation.project_works_raw = project_raw
+    obligation.project_works_date = project_date
+    obligation.production_works_raw = production_raw
+    obligation.production_works_date = production_date
+    if data.get("authority"):
+        obligation.authority = data["authority"]
+    if data.get("level"):
+        obligation.level = data["level"]
+    if data.get("site_title"):
+        obligation.site_title = data["site_title"]
+    if data.get("source_url"):
+        obligation.source_url = data["source_url"]
+    if data.get("requirement_type"):
+        obligation.requirement_type = data["requirement_type"]
+    elif not obligation.requirement_type:
+        obligation.requirement_type = "охранное обязательство"
+    apply_legal_status(obligation)
+    sync_deadline_from_works(obligation)
+    return obligation
+
+
+def _object_for_save(match: OrderMatch, data: dict) -> HeritageObject:
+    if match.heritage_object is not None and match.mode in {"update", "branch", "new"}:
+        if match.mode == "new":
+            pass
+        else:
+            return _fill_object(match.heritage_object, data)
+    reg = (data.get("registration_number") or "").strip()
+    if reg and match.mode != "missing_reg":
+        found = (
+            HeritageObject.objects.filter(registration_number__iexact=reg)
+            .order_by("created_at")
+            .first()
+        )
+        if found is not None:
+            return _fill_object(found, data)
+    name = (data.get("object_name") or "").strip() or "Объект без названия"
+    heritage_object = HeritageObject.objects.create(
+        name=name[:500],
+        region=(data.get("region") or "Новгородская область")[:200],
+    )
+    return _fill_object(heritage_object, data)
+
+
+@transaction.atomic
+def save_order(document: Document, data: dict, *, as_new: bool) -> Obligation:
+    reg = (data.get("registration_number") or "").strip()
+    number = (data.get("order_number") or "").strip()
+    match = match_order(reg, number)
+    if not as_new and match.mode == "branch":
+        raise OrderConflict(
+            "На этот регистрационный номер уже есть другой приказ. "
+            "Нажмите «Сохранить как новый».",
+            match,
+        )
+    if not as_new and match.mode == "update" and match.obligation is not None:
+        obligation = match.obligation
+        document.obligations.exclude(pk=obligation.pk).filter(
+            status=ObligationStatus.DRAFT
+        ).delete()
+        obligation.document = document
+        obligation.object = _fill_object(match.heritage_object, data)
+        _fill_obligation(obligation, data)
+        if obligation.status == ObligationStatus.DRAFT:
+            obligation.status = ObligationStatus.CONFIRMED
+        obligation.save()
+        return obligation
+
+    heritage_object = _object_for_save(match, data)
+    obligation = (
+        document.obligations.filter(status=ObligationStatus.DRAFT)
+        .order_by("-created_at")
+        .first()
+    )
+    if obligation is None or (as_new and obligation.order_number and obligation.order_number != number):
+        obligation = Obligation(document=document, object=heritage_object, status=ObligationStatus.CONFIRMED)
+    obligation.document = document
+    obligation.object = heritage_object
+    if obligation.status == ObligationStatus.DRAFT:
+        obligation.status = ObligationStatus.CONFIRMED
+    _fill_obligation(obligation, data)
+    obligation.save()
+    if as_new and reg:
+        (
+            heritage_object.obligations.exclude(pk=obligation.pk)
+            .filter(legal_status=LegalStatus.ACTIVE)
+            .update(legal_status=LegalStatus.SUPERSEDED)
+        )
+    return obligation
+
+
+def _requirement_from_title(title: str) -> str:
+    folded = title.casefold().replace("ё", "е")
+    if "внесении изменений" in folded or "внесение изменений" in folded:
+        return "внесение изменений"
+    return "охранное обязательство"
+
+
+def _find_corpus_object(name: str, address: str) -> HeritageObject | None:
+    if not name or not address:
+        return None
+    return (
+        HeritageObject.objects.filter(
+            name=name,
+            address=address,
+            metadata__source="igokn",
+        )
+        .order_by("created_at")
+        .first()
+    )
+
+
+def _mark_corpus_status(today: date) -> tuple[int, int]:
+    imported = list(
+        Obligation.objects.filter(document__doc_id__startswith="igokn-").select_related("object")
+    )
+    groups: dict[tuple[str, str], list[Obligation]] = {}
+    for obligation in imported:
+        apply_legal_status(obligation, today)
+        obligation.save(update_fields=["valid_until", "legal_status", "updated_at"])
+        address = (obligation.object.address or "").strip()
+        if not address:
+            continue
+        key = (obligation.object.name.casefold(), address.casefold())
+        groups.setdefault(key, []).append(obligation)
+    for items in groups.values():
+        items.sort(key=lambda item: (item.issued_date or date.min, item.order_number))
+        newest = items[-1]
+        canonical = newest.object
+        for old in items[:-1]:
+            old.object = canonical
+            old.legal_status = LegalStatus.SUPERSEDED
+            old.save(update_fields=["object", "legal_status", "updated_at"])
+        apply_legal_status(newest, today)
+        newest.save(update_fields=["valid_until", "legal_status", "updated_at"])
+    HeritageObject.objects.filter(metadata__source="igokn", obligations__isnull=True).delete()
+    expired = Obligation.objects.filter(
+        document__doc_id__startswith="igokn-",
+        legal_status=LegalStatus.EXPIRED,
+    ).count()
+    superseded = Obligation.objects.filter(
+        document__doc_id__startswith="igokn-",
+        legal_status=LegalStatus.SUPERSEDED,
+    ).count()
+    return expired, superseded
+
+
+def _flash_identity(title: str, local_path: str) -> dict[str, str]:
+    blob = f"{title} {local_path}".casefold().replace("ё", "е")
+    if "важн" in blob:
+        return {
+            "name": "Важня (Сенные весы)",
+            "address": "Новгородская область, Великий Новгород, Сенная площадь, д. 1",
+            "category": "региональное",
+            "kind": "памятник",
+            "level": "Региональный",
+            "order_number": "303",
+        }
+    stem = title or Path(local_path).stem
+    prefix = "Охранное обязательство_"
+    if stem.startswith(prefix):
+        stem = stem[len(prefix) :]
+    name = stem.strip(" _") or "Скан без названия"
+    return {
+        "name": name[:500],
+        "address": "",
+        "category": "",
+        "kind": "",
+        "level": "",
+        "order_number": "",
+    }
+
+
+def _import_flash_row(row: dict[str, str], stats: dict[str, int]) -> None:
+    """Местный скан. Дату не выдумывает, номер пишет только у «Важни»."""
+    digest = (row.get("sha256") or "").strip()
+    local_path = (row.get("local_path") or "").strip()
+    title = (row.get("title") or "").strip()
+    if not digest and not local_path:
+        stats["skipped"] += 1
+        return
+    identity = _flash_identity(title, local_path)
+    doc_id = f"flash-{digest[:16]}" if digest else f"flash-{Path(local_path).stem}"
+    source_path = str(Path(local_path) if Path(local_path).is_absolute() else MATERIALS / local_path)
+    filename = Path(local_path).name if local_path else f"{doc_id}.pdf"
+    with transaction.atomic():
+        document, _ = Document.objects.update_or_create(
+            doc_id=doc_id[:200],
+            defaults={
+                "filename": filename[:500],
+                "source_path": source_path[:1000],
+                "document_type": "приказ",
+                "content_hash": digest,
+                "status": DocumentStatus.UPLOADED,
+                "metadata": {"source": "flash"},
+            },
+        )
+        existing = document.obligations.select_related("object").order_by("created_at").first()
+        heritage_object = existing.object if existing is not None else None
+        if heritage_object is None:
+            heritage_object = HeritageObject.objects.filter(external_id=doc_id[:100]).first()
+        if heritage_object is None:
+            heritage_object = HeritageObject.objects.create(
+                external_id=doc_id[:100],
+                name=identity["name"],
+                metadata={"source": "flash"},
+            )
+            stats["created"] += 1
+        else:
+            stats["updated"] += 1
+        metadata = dict(heritage_object.metadata or {})
+        metadata["source"] = "flash"
+        heritage_object.metadata = metadata
+        heritage_object.name = identity["name"]
+        heritage_object.address = identity["address"]
+        heritage_object.category = identity["category"]
+        heritage_object.kind = identity["kind"]
+        heritage_object.region = heritage_object.region or "Новгородская область"
+        if not heritage_object.external_id:
+            heritage_object.external_id = doc_id[:100]
+        heritage_object.save()
+        if existing is None:
+            obligation = Obligation(
+                document=document,
+                object=heritage_object,
+                status=ObligationStatus.CONFIRMED,
+            )
+        else:
+            obligation = existing
+            obligation.object = heritage_object
+        obligation.status = ObligationStatus.CONFIRMED
+        number = identity["order_number"] or (existing.order_number if existing else "")
+        _fill_obligation(
+            obligation,
+            {
+                "object_name": heritage_object.name,
+                "order_number": number,
+                "authority": AUTHORITY,
+                "level": identity["level"],
+                "site_title": title,
+                "requirement_type": "охранное обязательство",
+            },
+        )
+        obligation.save()
+    stats["rows"] += 1
+
+
+def import_manifest(
+    path: Path | None = None,
+    *,
+    from_date: date | None = None,
+) -> dict[str, int]:
+    """Загрузить в базу приказы сайта с даты from_date и местные сканы."""
+    manifest = Path(path or DEFAULT_MANIFEST)
+    start = from_date or date(2016, 1, 1)
+    today = timezone.localdate()
+    stats = {
+        "rows": 0,
+        "created": 0,
+        "updated": 0,
+        "skipped": 0,
+        "expired": 0,
+        "superseded": 0,
+    }
+    with manifest.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            source = (row.get("source") or "").strip()
+            if source == "flash":
+                _import_flash_row(row, stats)
+                continue
+            if source != "site":
+                stats["skipped"] += 1
+                continue
+            published = parse_date(row.get("date"))
+            parsed = parse_order_title(row.get("title") or "")
+            issued = parsed.issued_date or published
+            if issued is None or issued < start:
+                stats["skipped"] += 1
+                continue
+            stats["rows"] += 1
+            digest = (row.get("sha256") or "").strip()
+            title = (row.get("title") or "").strip()
+            number = (row.get("number") or "").strip() or number_from_title(title)
+            doc_id = f"igokn-{digest[:16]}" if digest else f"igokn-{issued:%Y}-{number}"
+            local_path = (row.get("local_path") or "").strip()
+            source_path = str(Path(local_path) if Path(local_path).is_absolute() else MATERIALS / local_path)
+            filename = Path(local_path).name if local_path else f"{doc_id}.pdf"
+            with transaction.atomic():
+                document, _ = Document.objects.update_or_create(
+                    doc_id=doc_id,
+                    defaults={
+                        "filename": filename[:500],
+                        "source_path": source_path[:1000],
+                        "document_type": "приказ",
+                        "content_hash": digest,
+                        "status": DocumentStatus.UPLOADED,
+                        "metadata": {
+                            "source": "igokn",
+                            "year": (row.get("year") or "")[:4],
+                            "url": row.get("url") or "",
+                            "archaeology": row.get("archaeology") or "",
+                        },
+                    },
+                )
+                heritage_object = _find_corpus_object(parsed.name, parsed.address)
+                existing = (
+                    document.obligations.select_related("object").order_by("created_at").first()
+                )
+                if heritage_object is None and existing is not None:
+                    heritage_object = existing.object
+                if heritage_object is None:
+                    heritage_object = HeritageObject.objects.filter(external_id=doc_id[:100]).first()
+                if heritage_object is None:
+                    heritage_object = HeritageObject.objects.create(
+                        external_id=doc_id[:100],
+                        name=parsed.name or filename,
+                        metadata={"source": "igokn"},
+                    )
+                metadata = dict(heritage_object.metadata or {})
+                metadata["source"] = "igokn"
+                heritage_object.metadata = metadata
+                heritage_object.name = parsed.name or heritage_object.name
+                heritage_object.address = parsed.address
+                heritage_object.category = parsed.category
+                heritage_object.kind = parsed.kind
+                heritage_object.region = heritage_object.region or "Новгородская область"
+                if not heritage_object.external_id:
+                    heritage_object.external_id = doc_id[:100]
+                heritage_object.save()
+                values = {
+                    "object_name": heritage_object.name,
+                    "order_number": number,
+                    "issued_date": issued,
+                    "authority": AUTHORITY,
+                    "level": parsed.level,
+                    "site_title": title,
+                    "source_url": (row.get("url") or "").strip(),
+                    "requirement_type": _requirement_from_title(row.get("title") or ""),
+                }
+                if existing is None:
+                    obligation = Obligation(
+                        document=document,
+                        object=heritage_object,
+                        status=ObligationStatus.CONFIRMED,
+                    )
+                    stats["created"] += 1
+                else:
+                    obligation = existing
+                    obligation.object = heritage_object
+                    stats["updated"] += 1
+                obligation.published_date = published
+                obligation.status = ObligationStatus.CONFIRMED
+                _fill_obligation(obligation, values)
+                obligation.save()
+                from heritage.services.order_text import apply_order_text
+
+                apply_order_text(obligation)
+    stats["numbered"] = backfill_order_numbers()
+    expired, superseded = _mark_corpus_status(today)
+    stats["expired"] = expired
+    stats["superseded"] = superseded
+    return stats

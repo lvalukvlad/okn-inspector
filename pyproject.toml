@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "okn-inspector"
+version = "0.1.0"
+description = "AI-сервис анализа охранных обязательств объектов культурного наследия"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "openai>=1.40",
+    "pydantic>=2.7",
+    "python-dotenv>=1.0",
+    "pypdf>=5.0",
+    "python-docx>=1.1",
+    "psycopg[binary]>=3.2,<4",
+    "django>=5.2,<5.3",
+    "dj-database-url>=2.3,<4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+rag = [
+    "chromadb>=1.5,<2",
+    "fastembed>=0.9,<1",
+    "rank-bm25>=0.2",
+    # Совместимость с текущим окружением (onnxruntime/chromadb).
+    "protobuf>=4.25.3,<7",
+]
+
+[tool.setuptools.packages.find]
+include = ["okn_core*", "heritage*", "config*"]
+
+[tool.setuptools.package-data]
+okn_core = ["prompts/*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["heritage/migrations"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

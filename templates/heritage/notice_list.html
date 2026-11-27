@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Напоминания · ОКН.Инспектор{% endblock %}
+{% block page_title %}Напоминания{% endblock %}
+{% block page_kicker %}Сотрудникам инспекции{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Напоминания</h1>
+        <p>Жёлтая зона — 21–30 дней, красная — 20 дней и меньше, отдельно просрочка. Повтор одной зоны не создаётся.</p>
+    </div>
+</div>
+
+<section class="panel">
+    {% if notices %}
+    <div class="deadline-list">
+        {% for item in notices %}
+        <a class="deadline-item" href="{% url 'object_detail' item.obligation.object.pk %}">
+            <span class="deadline-main">
+                <strong>{{ item.obligation.object.name }}</strong>
+                <span>{% if item.obligation.order_number %}№{{ item.obligation.order_number }}{% endif %}{% if item.obligation.issued_date %}{% if item.obligation.order_number %} · {% endif %}{{ item.obligation.issued_date|date:"d.m.Y" }}{% endif %}{% if item.obligation.valid_until %}{% if item.obligation.order_number or item.obligation.issued_date %} · {% endif %}до {{ item.obligation.valid_until|date:"d.m.Y" }}{% endif %}</span>
+            </span>
+            <span class="deadline-status">{{ item.get_kind_display }}</span>
+            <span class="deadline-when">{{ item.obligation.deadline|date:"d.m.Y" }}</span>
+            <span class="deadline-left timer-{{ item.obligation.urgency }}">{{ item.obligation.days_left_label }}</span>
+        </a>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state">
+        {% include "includes/icon.html" with name="calendar" %}
+        <p>Нет действующих сроков в жёлтой, красной или просроченной зоне.</p>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

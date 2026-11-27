@@ -1,0 +1,328 @@
+"""Формы Django для загрузки, фильтров и редактирования."""
+
+from __future__ import annotations
+
+from django import forms
+
+from .models import (
+    ConditionLevel,
+    Document,
+    HeritageObject,
+    NotificationChannel,
+    Obligation,
+    Subscription,
+    SubscriptionFrequency,
+)
+
+
+class DocumentUploadForm(forms.ModelForm):
+    class Meta:
+        model = Document
+        fields = ["file", "document_type"]
+        widgets = {
+            "document_type": forms.TextInput(
+                attrs={"placeholder": "например, охранное_обязательство"}
+            ),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["file"].required = True
+
+    def clean_file(self):
+        file = self.cleaned_data["file"]
+        if file and file.size > 25 * 1024 * 1024:
+            raise forms.ValidationError("Файл больше 25 МБ")
+        name = (getattr(file, "name", "") or "").lower()
+        if file and not name.endswith(".pdf"):
+            raise forms.ValidationError("Нужен файл PDF")
+        return file
+
+
+class _DateInput(forms.DateInput):
+    input_type = "date"
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("format", "%Y-%m-%d")
+        super().__init__(*args, **kwargs)
+
+
+class ObligationEditForm(forms.ModelForm):
+    object_name = forms.CharField(required=False, label="Название объекта")
+    registration_number = forms.CharField(required=False, label="Регистрационный номер")
+    address = forms.CharField(required=False, label="Адрес")
+    category = forms.CharField(required=False, label="Категория объекта")
+
+    class Meta:
+        model = Obligation
+        fields = [
+            "order_number",
+            "requirement_type",
+            "condition_level",
+            "condition_details",
+            "issued_date",
+            "project_works_raw",
+            "project_works_date",
+            "production_works_raw",
+            "production_works_date",
+            "deadline",
+            "deadline_raw",
+            "responsible_party",
+            "authority",
+            "level",
+            "source_page",
+            "source_quote",
+            "notes",
+        ]
+        labels = {
+            "order_number": "Номер приказа",
+            "requirement_type": "Тип требования",
+            "condition_level": "Состояние объекта",
+            "condition_details": "Детали состояния",
+            "issued_date": "Дата приказа",
+            "project_works_raw": "Проектные работы, формулировка",
+            "project_works_date": "Срок проектных работ",
+            "production_works_raw": "Производственные работы, формулировка",
+            "production_works_date": "Срок производственных работ",
+            "deadline": "Ближайший срок работ",
+            "deadline_raw": "Срок в исходной формулировке",
+            "responsible_party": "Ответственное лицо",
+            "authority": "Орган, выдавший обязательство",
+            "level": "Уровень",
+            "source_page": "Страница источника",
+            "source_quote": "Цитата из документа",
+            "notes": "Примечания инспектора",
+        }
+        widgets = {
+            "issued_date": _DateInput(),
+            "project_works_date": _DateInput(),
+            "production_works_date": _DateInput(),
+            "deadline": _DateInput(),
+            "project_works_raw": forms.TextInput(
+                attrs={"placeholder": "дата или «Отсутствует необходимость»"}
+            ),
+            "production_works_raw": forms.TextInput(
+                attrs={"placeholder": "дата или «Отсутствует необходимость»"}
+            ),
+            "condition_details": forms.Textarea(attrs={"rows": 2}),
+            "source_quote": forms.Textarea(attrs={"rows": 4}),
+            "notes": forms.Textarea(attrs={"rows": 3}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["condition_level"].required = False
+        heritage_object = getattr(self.instance, "object", None)
+        if heritage_object is not None and heritage_object.pk:
+            self.fields["object_name"].initial = heritage_object.name
+            self.fields["registration_number"].initial = heritage_object.registration_number
+            self.fields["address"].initial = heritage_object.address
+            self.fields["category"].initial = heritage_object.category
+
+    def clean_condition_level(self):
+        return self.cleaned_data.get("condition_level") or ConditionLevel.UNKNOWN
+
+
+class ObligationFilterForm(forms.Form):
+    q = forms.CharField(required=False, label="Поиск")
+    status = forms.ChoiceField(
+        required=False,
+        label="Статус",
+        choices=[("", "Все"), *Obligation._meta.get_field("status").choices],
+    )
+    priority = forms.ChoiceField(
+        required=False,
+        label="Приоритет",
+        choices=[
+            ("", "Любой"),
+            ("overdue", "Просрочено"),
+            ("critical", "До 20 дней"),
+            ("warning", "21–30 дней"),
+            ("none", "Без срока"),
+        ],
+    )
+    condition = forms.ChoiceField(
+        required=False,
+        label="Состояние",
+        choices=[("", "Любое"), *Obligation._meta.get_field("condition_level").choices],
+    )
+    forecast = forms.ChoiceField(
+        required=False,
+        label="Прогноз",
+        choices=[("", "Любой"), *Obligation._meta.get_field("forecast").choices],
+    )
+    kind = forms.CharField(required=False, label="Вид объекта")
+    show = forms.ChoiceField(
+        required=False,
+        label="Показывать",
+        choices=[
+            ("active", "Только активные"),
+            ("all", "Все"),
+            ("closed", "Закрытые"),
+        ],
+        initial="active",
+    )
+    region = forms.CharField(required=False, label="Регион")
+    object_type = forms.CharField(required=False, label="Тип объекта")
+    deadline_from = forms.DateField(
+        required=False,
+        label="Срок от",
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+    deadline_to = forms.DateField(
+        required=False,
+        label="Срок до",
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+    sort = forms.ChoiceField(
+        required=False,
+        label="Сортировка",
+        choices=[
+            ("priority", "По приоритету"),
+            ("deadline", "По сроку"),
+            ("issued", "По дате приказа"),
+            ("object", "По объекту"),
+        ],
+        initial="priority",
+    )
+    legal = forms.ChoiceField(
+        required=False,
+        label="Актуальность",
+        choices=[
+            ("active", "Действующие"),
+            ("inactive", "Неактуальные"),
+            ("all", "Любые"),
+        ],
+        initial="active",
+    )
+    scope = forms.ChoiceField(
+        required=False,
+        label="Период",
+        choices=[
+            ("working", "С 2021 года"),
+            ("all", "Все даты"),
+        ],
+        initial="working",
+    )
+
+
+class OrderSaveForm(forms.Form):
+    registration_number = forms.CharField(required=False, label="Регистрационный номер")
+    order_number = forms.CharField(required=False, label="Номер приказа")
+    object_name = forms.CharField(required=False, label="Название")
+    address = forms.CharField(required=False, label="Адрес")
+    category = forms.CharField(required=False, label="Категория объекта")
+    kind = forms.CharField(required=False, label="Вид")
+    issued_date = forms.DateField(required=False, label="Дата приказа", widget=_DateInput())
+    project_works_raw = forms.CharField(
+        required=False,
+        label="Проектные работы",
+        widget=forms.TextInput(attrs={"placeholder": "дата или «Отсутствует необходимость»"}),
+    )
+    project_works_date = forms.DateField(
+        required=False,
+        label="Срок проектных работ",
+        widget=_DateInput(),
+    )
+    production_works_raw = forms.CharField(
+        required=False,
+        label="Производственные работы",
+        widget=forms.TextInput(attrs={"placeholder": "дата или «Отсутствует необходимость»"}),
+    )
+    production_works_date = forms.DateField(
+        required=False,
+        label="Срок производственных работ",
+        widget=_DateInput(),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        if not (cleaned.get("object_name") or "").strip() and not (
+            cleaned.get("order_number") or ""
+        ).strip():
+            raise forms.ValidationError("Укажите название объекта или номер приказа.")
+        reg = (cleaned.get("registration_number") or "").strip()
+        if reg and HeritageObject.objects.filter(registration_number__iexact=reg).count() > 1:
+            raise forms.ValidationError(
+                "В базе несколько объектов с этим регистрационным номером. Оставьте один."
+            )
+        return cleaned
+
+
+class MapFilterForm(forms.Form):
+    region = forms.CharField(required=False, label="Регион")
+    object_type = forms.CharField(required=False, label="Тип объекта")
+    forecast = forms.ChoiceField(
+        required=False,
+        label="Срок",
+        choices=[
+            ("", "Любой"),
+            ("overdue", "Просрочено"),
+            ("critical", "До 20 дней"),
+            ("warning", "21–30 дней"),
+        ],
+    )
+
+
+class ControlVisitForm(forms.Form):
+    visited_on = forms.DateField(label="Дата обхода", widget=_DateInput())
+    result = forms.ChoiceField(
+        label="Результат",
+        choices=[
+            ("in_progress", "Работы ведутся"),
+            ("not_started", "Работы не ведутся"),
+            ("done", "Выполнено"),
+        ],
+    )
+    comment = forms.CharField(
+        required=False,
+        label="Комментарий",
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
+
+
+class VoidOrderForm(forms.Form):
+    voided_on = forms.DateField(label="Дата утраты силы", widget=_DateInput())
+    void_reason = forms.CharField(
+        label="Основание",
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
+
+    def clean_void_reason(self):
+        reason = (self.cleaned_data.get("void_reason") or "").strip()
+        if len(reason) < 3:
+            raise forms.ValidationError("Укажите основание утраты силы.")
+        return reason
+
+
+class SubscriptionForm(forms.ModelForm):
+    region = forms.CharField(required=False, label="Регион")
+    object_type = forms.CharField(required=False, label="Тип объекта")
+
+    class Meta:
+        model = Subscription
+        fields = ["frequency", "channel", "telegram_chat_id", "active"]
+        labels = {
+            "frequency": "Периодичность сводки",
+            "channel": "Канал",
+            "telegram_chat_id": "Telegram chat id",
+            "active": "Подписка активна",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["frequency"].choices = SubscriptionFrequency.choices
+        self.fields["channel"].choices = NotificationChannel.choices
+        filters = (self.instance.filter_json or {}) if self.instance.pk else {}
+        self.fields["region"].initial = filters.get("region", "")
+        self.fields["object_type"].initial = filters.get("object_type", "")
+
+    def save(self, commit=True):
+        subscription = super().save(commit=False)
+        subscription.filter_json = {
+            "region": self.cleaned_data.get("region", "").strip(),
+            "object_type": self.cleaned_data.get("object_type", "").strip(),
+        }
+        if commit:
+            subscription.save()
+        return subscription

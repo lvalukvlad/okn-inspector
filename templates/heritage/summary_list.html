@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Сводки · ОКН.Инспектор{% endblock %}
+{% block page_title %}Сводки{% endblock %}
+{% block page_kicker %}Отчётность{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Сводки по обязательствам</h1>
+        <p>Детерминированная Markdown-сводка из PostgreSQL. Следующий этап — LLM-обогащение и периодическая выгрузка.</p>
+    </div>
+    <div class="head-actions">
+        <span class="badge outline">{% include "includes/icon.html" with name="summaries" %} {{ counts.total }} обязательств</span>
+    </div>
+</div>
+
+<div class="stats">
+    <div class="stat-card is-ok">
+        <span class="stat-icon">{% include "includes/icon.html" with name="check" %}</span>
+        <div class="stat-num">{{ counts.confirmed }}</div>
+        <div class="stat-label">подтверждено</div>
+    </div>
+    <div class="stat-card is-warn">
+        <span class="stat-icon">{% include "includes/icon.html" with name="clock" %}</span>
+        <div class="stat-num">{{ counts.draft }}</div>
+        <div class="stat-label">черновиков</div>
+    </div>
+    <div class="stat-card">
+        <span class="stat-icon">{% include "includes/icon.html" with name="obligations" %}</span>
+        <div class="stat-num">{{ counts.total }}</div>
+        <div class="stat-label">всего</div>
+    </div>
+</div>
+
+<div class="grid-2 align-start">
+    <section class="panel">
+        <div class="panel-header">
+            <div>
+                <h2>Сформировать сводку</h2>
+                <p>Выберите, какие обязательства включить</p>
+            </div>
+        </div>
+        <form method="post" class="stack">
+            {% csrf_token %}
+            <label class="field">
+                <span>Состав сводки</span>
+                <select name="status">
+                    <option value="confirmed">Только подтверждённые</option>
+                    <option value="draft">Только черновики</option>
+                    <option value="all">Все обязательства</option>
+                </select>
+            </label>
+            <button class="button button-primary button-wide" type="submit">
+                {% include "includes/icon.html" with name="summaries" %}Сформировать Markdown
+            </button>
+        </form>
+        <div class="upload-note" style="margin-top: 16px;">
+            <strong>Что попадёт в сводку</strong>
+            Объект, требование, срок, статус и документ. Позже добавим LLM-комментарий и выгрузку по расписанию.
+        </div>
+    </section>
+
+    <section class="panel">
+        <div class="panel-header">
+            <div>
+                <h2>Последние сводки</h2>
+                <p>История генераций</p>
+            </div>
+        </div>
+        {% if summaries %}
+        <div class="stack" style="gap: 10px;">
+            {% for summary in summaries %}
+            <div class="doc-row" style="align-items: flex-start;">
+                <span class="stat-icon" style="width: 34px; height: 34px;">{% include "includes/icon.html" with name="summaries" %}</span>
+                <span class="doc-row-main">
+                    <strong>{{ summary.created_at|date:"d.m.Y H:i" }}</strong>
+                    <span>{{ summary.created_by|default:"система" }} · {{ summary.model_version }}</span>
+                    <span class="summary-preview" style="display: block; margin-top: 5px;">{{ summary.content_md|truncatechars:140 }}</span>
+                </span>
+                <a class="link-arrow" href="{% url 'summary_download' summary.pk %}">{% include "includes/icon.html" with name="download" %} .md</a>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="empty-state">
+            {% include "includes/icon.html" with name="summaries" %}
+            <p>Сводок пока нет. Сформируйте первую.</p>
+        </div>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

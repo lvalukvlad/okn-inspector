@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Вход · ОКН.Инспектор{% endblock %}</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body class="auth-page">
+{% include "includes/icons.html" %}
+<div class="auth-shell">
+    <section class="auth-visual">
+        <div class="auth-brand">
+            <span class="brand-mark">{% include "includes/icon.html" with name="shield" %}</span>
+            <span>ОКН<small>Инспектор</small></span>
+        </div>
+        <div class="auth-quote">
+            <span class="eyebrow">Мониторинг наследия</span>
+            <h1>Сроки, документы и риски — в одном рабочем контуре.</h1>
+            <p>Загружайте охранные обязательства, извлекайте требования, отслеживайте дедлайны и задавайте вопросы по документам.</p>
+        </div>
+        <div class="auth-lines" aria-hidden="true"></div>
+    </section>
+    <section class="auth-card-wrap">
+        <div class="auth-card">
+            {% block content %}{% endblock %}
+        </div>
+        <p class="auth-foot">Прототип для инспекции государственной охраны объектов культурного наследия</p>
+    </section>
+</div>
+</body>
+</html>

@@ -1,0 +1,21 @@
+[
+  {
+    "question": "В какой срок нужно провести реставрацию фасадов?",
+    "expected_doc_id": "sample_obligation",
+    "expected_contains": ["31.12.2026", "фасад"]
+  },
+  {
+    "question": "Кто ответственный за выполнение обязательства?",
+    "expected_doc_id": "sample_obligation",
+    "expected_contains": ["генеральный директор"]
+  },
+  {
+    "question": "До какой даты нужно установить информационную надпись?",
+    "expected_doc_id": "sample_obligation",
+    "expected_contains": ["30.06.2027"]
+  },
+  {
+    "question": "Что сказано про ремонт кровли?",
+    "expected_no_answer": true
+  }
+]
