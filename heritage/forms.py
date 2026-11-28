@@ -126,9 +126,14 @@ class ObligationEditForm(forms.ModelForm):
 class ObligationFilterForm(forms.Form):
     q = forms.CharField(required=False, label="Поиск")
     status = forms.ChoiceField(
-        required=False,
-        label="Статус",
-        choices=[("", "Все"), *Obligation._meta.get_field("status").choices],
+    label="Статус исполнения",
+    required=False,
+    choices=[
+        ("", "Все статусы"),
+        ("in_progress", "В процессе"),
+        ("completed", "Выполнено"),
+        ("overdue", "Срок истёк"),
+    ],
     )
     priority = forms.ChoiceField(
         required=False,
@@ -186,12 +191,13 @@ class ObligationFilterForm(forms.Form):
         initial="priority",
     )
     legal = forms.ChoiceField(
-        required=False,
         label="Актуальность",
+        required=False,
         choices=[
-            ("active", "Действующие"),
-            ("inactive", "Неактуальные"),
-            ("all", "Любые"),
+            ("active", "Действует"),
+            ("expired", "Неактуален, срок истёк"),
+            ("voided", "Утратил силу"),
+            ("all", "Все приказы"),
         ],
         initial="active",
     )

@@ -12,7 +12,7 @@
         <p class="muted">Приказ {% if obligation.order_number %}№{{ obligation.order_number }}{% else %}без номера{% endif %}{% if obligation.object.registration_number %} · рег. {{ obligation.object.registration_number }}{% endif %}{% if obligation.object.category %} · {{ obligation.object.category }}{% endif %}</p>
     </div>
     <div class="head-actions">
-        <span class="badge legal-{{ obligation.legal_status }}">{{ obligation.get_legal_status_display }}</span>
+        <span class="badge legal-{{ obligation.legal_status }}">{{ obligation.legal_status_label }}</span>
         <span class="badge {{ obligation.status }}">{{ obligation.get_status_display }}</span>
         <span class="badge condition-{{ obligation.condition_level }}">{{ obligation.condition_label }}</span>
         {% if obligation.confidence_percent is not None %}

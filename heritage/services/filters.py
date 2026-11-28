@@ -37,16 +37,33 @@ def apply_obligation_filters(
         )
 
     status = data.get("status")
-    if status:
+
+    if status == "in_progress":
+        queryset = queryset.filter(
+            status__in=ACTIVE_OBLIGATION_STATUSES
+        ).filter(
+            Q(deadline__gte=today) |
+            Q(deadline__isnull=True)
+        )
+
+    elif status == "overdue":
+        queryset = queryset.filter(
+            status__in=ACTIVE_OBLIGATION_STATUSES,
+            deadline__lt=today
+        )
+
+    elif status == "completed":
+        queryset = queryset.filter(
+            status=ObligationStatus.COMPLETED
+        )
+
+    elif status in ObligationStatus.values:
         queryset = queryset.filter(status=status)
+
     else:
-        show = data.get("show") or "active"
-        if show == "active":
-            queryset = queryset.filter(status__in=ACTIVE_OBLIGATION_STATUSES)
-        elif show == "closed":
-            queryset = queryset.filter(
-                status__in=[ObligationStatus.COMPLETED, ObligationStatus.REJECTED]
-            )
+        queryset = queryset.exclude(
+            status=ObligationStatus.REJECTED
+        )
 
     priority = data.get("priority")
     if priority == "overdue":
@@ -80,7 +97,26 @@ def apply_obligation_filters(
         queryset = queryset.filter(deadline__lte=data["deadline_to"])
 
     legal = data.get("legal") or "active"
-    if legal == "inactive":
+
+    if legal == "active":
+        queryset = queryset.filter(
+            legal_status=LegalStatus.ACTIVE
+        )
+
+    elif legal == "expired":
+        queryset = queryset.filter(
+            legal_status=LegalStatus.EXPIRED
+        )
+
+    elif legal == "voided":
+        queryset = queryset.filter(
+            legal_status__in=[
+                LegalStatus.SUPERSEDED,
+                LegalStatus.VOIDED,
+            ]
+        )
+
+    elif legal == "inactive":
         queryset = queryset.filter(
             legal_status__in=[
                 LegalStatus.EXPIRED,
@@ -88,8 +124,6 @@ def apply_obligation_filters(
                 LegalStatus.VOIDED,
             ]
         )
-    elif legal != "all":
-        queryset = queryset.filter(legal_status=LegalStatus.ACTIVE)
 
     if (data.get("scope") or "working") != "all":
         queryset = queryset.filter(
