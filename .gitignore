@@ -29,3 +29,5 @@ outputs/
 corpus/
 materials/
 *.zip
+debug_ocr.txt
+debug_prepared.txt
