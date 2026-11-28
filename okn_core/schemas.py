@@ -1,3 +1,4 @@
+
 """Pydantic-схемы, которые обязана вернуть LLM.
 
 Схемы одновременно:
@@ -18,15 +19,26 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 def _coerce_date(value: Any) -> date | None:
     if value is None:
         return None
+
     if isinstance(value, datetime):
         return value.date()
+
     if isinstance(value, date):
         return value
 
     text = str(value).strip()
     folded = text.casefold().replace("ё", "е")
-    if not text or folded in {"null", "none", "не указана", "не указан", "н/д", "нет"}:
+
+    if not text or folded in {
+        "null",
+        "none",
+        "не указана",
+        "не указан",
+        "н/д",
+        "нет",
+    }:
         return None
+
     if "отсутствует необходимость" in folded:
         return None
 
@@ -68,12 +80,21 @@ class ExtractedObligation(BaseModel):
     project_works_date: date | None = None
     production_works_raw: str | None = None
     production_works_date: date | None = None
-    source_quote: str | None = Field(default=None, max_length=1000)
-    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+
+    source_quote: str | None = Field(
+        default=None,
+        max_length=1000,
+    )
+
+    confidence: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+    )
 
     notes: str | None = Field(
         default=None,
-        description="Дополнительные комментарии ИИ"
+        description="Дополнительные комментарии ИИ",
     )
 
     table_note: str | None = Field(
@@ -82,104 +103,122 @@ class ExtractedObligation(BaseModel):
             "Дословное содержимое столбца Примечание "
             "исходной таблицы документа. "
             "Без комментариев и пояснений ИИ."
-        )
+        ),
     )
 
-row_number: int | None = Field(
-    default=None,
-    ge=1,
-    description="Оригинальный номер строки таблицы"
-)
+    row_number: int | None = Field(
+        default=None,
+        ge=1,
+        description="Оригинальный номер строки таблицы",
+    )
 
-note_rowspan: int = Field(
-    default=1,
-    ge=1,
-    description="Количество строк объединённой ячейки примечания"
-)
+    note_rowspan: int = Field(
+        default=1,
+        ge=1,
+        description="Количество строк объединённой ячейки примечания",
+    )
 
-note_covered: bool = Field(
-    default=False,
-    description="Строка покрыта объединённой ячейкой примечания выше"
-)
+    note_covered: bool = Field(
+        default=False,
+        description="Строка покрыта объединённой ячейкой примечания выше",
+    )
 
-work_name: str | None = Field(
-    default=None,
-    description="Дословное название работ без номера и срока"
-)
+    work_name: str | None = Field(
+        default=None,
+        description="Дословное название работ без номера и срока",
+    )
 
-table_type: str | None = Field(
-    default=None,
-    description="Тип исходной таблицы: preservation_works или access_conditions"
-)
+    table_type: str | None = Field(
+        default=None,
+        description=(
+            "Тип исходной таблицы: "
+            "preservation_works или access_conditions"
+        ),
+    )
 
-@field_validator(
-                "object_name",
-                "object_address",
-                "region",
-                "object_kind",
-                "object_type",
-                "registration_number",
-                "order_number",
-                "object_category",
-                "condition_level",
-                "condition_details",
-                "requirement_type",
-                "deadline_raw",
-                "responsible_party",
-                "authority",
-                "source_quote",
-                "project_works_raw",
-                "production_works_raw",
-                "notes",
-                "table_note",
-                "work_name",
-                "table_type",
-                mode="before",
-            )
-@classmethod
-def _clean_optional_str(cls, value: Any) -> Any:
-                if value is None:
-                    return None
-                if not isinstance(value, str):
-                    value = str(value)
-                value = value.strip()
-                if not value or value.lower() in {"null", "none", "не указано", "не указан", "н/д"}:
-                    return None
-                return value
+    @field_validator(
+        "object_name",
+        "object_address",
+        "region",
+        "object_kind",
+        "object_type",
+        "registration_number",
+        "order_number",
+        "object_category",
+        "condition_level",
+        "condition_details",
+        "requirement_type",
+        "deadline_raw",
+        "responsible_party",
+        "authority",
+        "source_quote",
+        "project_works_raw",
+        "production_works_raw",
+        "notes",
+        "table_note",
+        "work_name",
+        "table_type",
+        mode="before",
+    )
+    @classmethod
+    def _clean_optional_str(cls, value: Any) -> Any:
+        if value is None:
+            return None
 
-@field_validator(
-                "issued_date",
-                "deadline",
-                "project_works_date",
-                "production_works_date",
-                mode="before",
-            )
-@classmethod
-def _parse_date(cls, value: Any) -> Any:
-                return _coerce_date(value)
+        if not isinstance(value, str):
+            value = str(value)
 
-@field_validator("source_page", mode="before")
-@classmethod
-def _parse_source_page(cls, value: Any) -> Any:
-                if value is None or value == "":
-                    return None
-                if isinstance(value, bool):
-                    return None
-                if isinstance(value, int):
-                    return value
-                match = re.search(r"\d+", str(value))
-                return int(match.group()) if match else None
+        value = value.strip()
 
-@field_validator("confidence", mode="before")
-@classmethod
-def _parse_confidence(cls, value: Any) -> Any:
-                if value is None or value == "":
-                    return 0.5
-                try:
-                    number = float(value)
-                except (TypeError, ValueError):
-                    return 0.5
-                return max(0.0, min(1.0, number))
+        if not value or value.lower() in {
+            "null",
+            "none",
+            "не указано",
+            "не указан",
+            "н/д",
+        }:
+            return None
+
+        return value
+
+    @field_validator(
+        "issued_date",
+        "deadline",
+        "project_works_date",
+        "production_works_date",
+        mode="before",
+    )
+    @classmethod
+    def _parse_date(cls, value: Any) -> Any:
+        return _coerce_date(value)
+
+    @field_validator("source_page", mode="before")
+    @classmethod
+    def _parse_source_page(cls, value: Any) -> Any:
+        if value is None or value == "":
+            return None
+
+        if isinstance(value, bool):
+            return None
+
+        if isinstance(value, int):
+            return value
+
+        match = re.search(r"\d+", str(value))
+        return int(match.group()) if match else None
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def _parse_confidence(cls, value: Any) -> Any:
+        if value is None or value == "":
+            return 0.5
+
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return 0.5
+
+        return max(0.0, min(1.0, number))
 
 
 class ExtractionResult(BaseModel):
@@ -197,6 +236,7 @@ class ExtractionResult(BaseModel):
     def _default_document_type(cls, value: Any) -> Any:
         if value is None or not str(value).strip():
             return "иное"
+
         return str(value).strip()
 
     @field_validator("summary", mode="before")
@@ -204,6 +244,7 @@ class ExtractionResult(BaseModel):
     def _clean_summary(cls, value: Any) -> Any:
         if value is None:
             return None
+
         text = str(value).strip()
         return text or None
 
@@ -227,10 +268,13 @@ class Citation(BaseModel):
     def _parse_page(cls, value: Any) -> Any:
         if value is None or value == "":
             return None
+
         if isinstance(value, bool):
             return None
+
         if isinstance(value, int):
             return value
+
         match = re.search(r"\d+", str(value))
         return int(match.group()) if match else None
 
@@ -255,4 +299,5 @@ class RAGAnswer(BaseModel):
     def _clean_answer(cls, value: Any) -> Any:
         if value is None:
             return ""
+
         return str(value).strip()
