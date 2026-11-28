@@ -229,3 +229,87 @@ def _save_extraction(document: Document, result: ExtractionResult) -> int:
         refresh_forecast(obligation)
         created += 1
     return created
+def extract_order_preview(document: Document) -> dict:
+    """Извлечь данные приказа без создания объектов и обязательств."""
+
+    path = _document_path(document)
+    text = read_document(path)
+
+    result = ExtractionService(get_llm_client()).extract(
+        text,
+        document_id=document.doc_id,
+        cache=False,
+    )
+
+    if not result.objects:
+        raise ValueError(
+            "Не удалось извлечь сведения из документа."
+        )
+
+    # Проверяем, относится ли документ к одному объекту.
+    identities = {
+        item.registration_number or item.object_name
+        for item in result.objects
+        if item.registration_number or item.object_name
+    }
+
+    if len(identities) > 1:
+        raise ValueError(
+            "Обнаружено несколько объектов. "
+            "Требуется ручная проверка документа."
+        )
+
+    field_map = {
+        "registration_number": "registration_number",
+        "order_number": "order_number",
+        "object_name": "object_name",
+        "address": "object_address",
+        "category": "object_category",
+        "kind": "object_kind",
+        "issued_date": "issued_date",
+        "project_works_raw": "project_works_raw",
+        "project_works_date": "project_works_date",
+        "production_works_raw": "production_works_raw",
+        "production_works_date": "production_works_date",
+    }
+
+    preview = {}
+
+    for form_field, schema_field in field_map.items():
+        values = []
+
+        for item in result.objects:
+            value = item.model_dump(mode="json").get(schema_field)
+
+            if value and value not in values:
+                values.append(value)
+
+        # При противоречивых значениях оставляем поле пустым.
+        preview[form_field] = values[0] if len(values) == 1 else None
+
+    metadata = dict(document.metadata or {})
+    metadata["extraction_preview"] = preview
+
+    metadata["extracted_obligations"] = [
+    item.model_dump(mode="json")
+    for item in result.objects
+    ]
+
+    document.metadata = metadata
+    document.document_type = result.document_type
+
+    document.save(
+        update_fields=[
+            "metadata",
+            "document_type",
+            "updated_at",
+        ]
+    )
+
+    ExtractionRun.objects.create(
+        document=document,
+        model=get_settings().primary_model,
+        raw_json=result.model_dump(mode="json"),
+    )
+
+    return preview

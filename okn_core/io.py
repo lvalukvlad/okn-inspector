@@ -103,6 +103,7 @@ def _ocr_pdf(path: Path) -> str:
                     capture_output=True,
                     timeout=120,
                     text=True,
+                    encoding="utf-8",
                 )
             except (subprocess.SubprocessError, OSError):
                 continue
