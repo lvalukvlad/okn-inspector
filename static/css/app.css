@@ -1051,3 +1051,71 @@ details.chunks summary { color: var(--muted); cursor: pointer; font-size: 12px; 
     .map-stage { height: 420px; }
     .map-pin span { display: none; }
 }
+
+
+/* Таблица работ по сохранению ОКН */
+
+.preservation-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+}
+
+.preservation-table th,
+.preservation-table td {
+    border: 1px solid #cbd5e1;
+    padding: 12px;
+    vertical-align: middle;
+    white-space: normal;
+    overflow-wrap: break-word;
+}
+
+.preservation-table th {
+    text-align: center;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: normal;
+    font-size: 13px;
+    background-color: #f1f5f9;
+}
+
+.preservation-table th:nth-child(1) {
+    width: 6%;
+}
+
+.preservation-table th:nth-child(2) {
+    width: 37%;
+}
+
+.preservation-table th:nth-child(3) {
+    width: 19%;
+}
+
+.preservation-table th:nth-child(4) {
+    width: 22%;
+}
+
+.preservation-table th:nth-child(5) {
+    width: 16%;
+}
+
+.preservation-table .work-number,
+.preservation-table .work-deadline,
+.preservation-table .work-status {
+    text-align: center;
+}
+
+.preservation-table .work-name,
+.preservation-table .work-note {
+    text-align: left;
+    line-height: 1.5;
+}
+
+.preservation-table .work-status .badge {
+    white-space: normal;
+    text-align: center;
+}
+
+.preservation-table {
+    min-width: 760px;
+}
