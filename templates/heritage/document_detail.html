@@ -124,10 +124,14 @@
     </section>
 </div>
 
+
 <section class="panel" style="margin-top: 18px;">
     <div class="panel-header">
         <div>
-            <h2>Обязательства из документа</h2>
+            <h2>
+                Состав (перечень) и сроки (периодичность) работ
+                по сохранению объекта культурного наследия
+            </h2>
             <p>
                 {% if extracted_obligations %}
                     {{ extracted_obligations|length }} извлечённых записей
@@ -146,78 +150,52 @@
 
     {% if obligations or extracted_obligations %}
     <div class="table-wrap">
-        <table>
+        <table class="preservation-table">
             <thead>
                 <tr>
-                    <th>Объект</th>
-                    <th>Требование</th>
-                    <th>Состояние</th>
-                    <th>Срок</th>
+                    <th>№ п/п</th>
+                    <th>Состав (перечень) видов работ</th>
+                    <th>Сроки (периодичность) проведения работ</th>
+                    <th>Примечание</th>
                     <th>Статус</th>
-                    <th></th>
                 </tr>
             </thead>
 
             <tbody>
-                {% for item in obligations %}
-                <tr>
-                    <td class="cell-main">
-                        {{ item.object.name }}
-                    </td>
-                    <td>
-                        {{ item.requirement_type|default:"—" }}
-                    </td>
-                    <td>
-                        <span class="badge condition-{{ item.condition_level }}">
-                            {{ item.condition_label }}
-                        </span>
-                    </td>
-                    <td>
-                        {% if item.deadline %}
-                        <span class="timer-label timer-{{ item.urgency }}">
-                            {{ item.deadline_label }}
-                        </span>
-                        {% else %}
-                            {{ item.deadline_raw|default:"—" }}
-                        {% endif %}
-                    </td>
-                    <td>
-                        <span class="badge {{ item.status }}">
-                            {{ item.get_status_display }}
-                        </span>
-                    </td>
-                    <td>
-                        <a class="link-arrow"
-                           href="{% url 'obligation_detail' item.pk %}">
-                            Открыть
-                            {% include "includes/icon.html" with name="arrow-right" %}
-                        </a>
-                    </td>
-                </tr>
-                {% endfor %}
+                {% if extracted_obligations %}
 
                 {% for item in extracted_obligations %}
                 <tr>
-                    <td class="cell-main">
-                        {{ item.object_name|default:"—" }}
+                    <td style="text-align: center;">
+                        {{ item.row_number|default:forloop.counter }}.
                     </td>
-                    <td>
-                        {{ item.source_quote|default:item.requirement_type|default:"—" }}
+
+                    <td style="white-space: pre-line;">
+                        {{ item.work_name|default:item.source_quote|default:"—" }}
                     </td>
-                    <td>
-                        {{ item.condition_level|default:"—" }}
+
+                    <td style="text-align: center; white-space: pre-line;">
+                        {{ item.deadline_raw|default:"—" }}
                     </td>
-                    <td>
-                        {{ item.deadline_raw|default:item.deadline|default:"Не указан" }}
-                    </td>
-                    <td>
+
+                     {% if not item.note_covered %}
+                     <td rowspan="{{ item.note_rowspan|default:1 }}"
+                        style="vertical-align: top;
+                            white-space: pre-line;
+                            text-align: center;">
+                        {{ item.table_note|default_if_none:"" }}
+                   </td>
+                {% endif %}
+
+                    <td style="text-align: center;">
                         <span class="badge draft">
                             Требует проверки
                         </span>
                     </td>
-                    <td>—</td>
                 </tr>
                 {% endfor %}
+
+                {% endif %}
             </tbody>
         </table>
     </div>
