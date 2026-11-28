@@ -45,7 +45,10 @@ from heritage.models import (
 )
 from heritage.services.filters import apply_obligation_filters, filter_payload
 from heritage.services.forecast import refresh_forecast
-from heritage.services.ingestion import ingest_document
+from heritage.services.ingestion import (
+    ingest_document,
+    extract_order_preview,
+)
 from heritage.services.notices import sync_staff_notices
 from heritage.services.object_search import rank_queryset
 from heritage.services.notifications import send_reminder
@@ -172,7 +175,21 @@ def document_list(request):
         document.filename = Path(document.file.name).name
         document.doc_id = _make_doc_id(document.filename)
         document.save()
-        messages.success(request, "Документ загружен. Откройте карточку и впишите сроки.")
+        try:
+            extract_order_preview(document)
+
+        except (DocumentReadError, LLMError, RuntimeError, ValueError) as exc:
+            messages.error(
+                request,
+                f"Документ загружен, но извлечение данных не удалось: {exc}"
+            )
+
+        else:
+            messages.success(
+                request,
+                "Документ обработан. Проверьте извлечённые данные."
+            )
+
         return redirect("document_detail", pk=document.pk)
 
     documents = (
@@ -188,9 +205,17 @@ def document_list(request):
 
 
 def _order_initial(document: Document) -> dict:
-    obligation = document.obligations.select_related("object").order_by("-created_at").first()
+    obligation = (
+        document.obligations
+        .select_related("object")
+        .order_by("-created_at")
+        .first()
+    )
+
     if obligation is None:
-        return {}
+        return (document.metadata or {}).get(
+            "extraction_preview", {}
+        )
     heritage_object = obligation.object
     return {
         "registration_number": heritage_object.registration_number,
@@ -275,16 +300,25 @@ def document_detail(request, pk):
             else:
                 order_match = _order_match_from_data(request.POST)
         elif action == "process":
+            if document.obligations.exists():
+                messages.warning(
+                    request,
+                    "Приказ уже сохранён. Используйте редактирование карточки."
+                )
+                return redirect("document_detail", pk=document.pk)
+
             try:
-                result = ingest_document(document, extract=False)
-            except (DocumentReadError, RuntimeError, ValueError) as exc:
+                extract_order_preview(document)
+
+            except (DocumentReadError, LLMError, RuntimeError, ValueError) as exc:
                 messages.error(request, str(exc))
+
             else:
                 messages.success(
                     request,
-                    f"Файл прочитан локально: {result.chunks} чанков. "
-                    "Сроки подтвердите в форме.",
+                    "Данные извлечены. Проверьте заполненные поля."
                 )
+
             return redirect("document_detail", pk=document.pk)
         if action == "reindex":
             try:
@@ -303,6 +337,9 @@ def document_detail(request, pk):
         {
             "document": document,
             "obligations": obligations,
+            "extracted_obligations": (
+                document.metadata or {}
+            ).get("extracted_obligations", []),
             "extraction_runs": document.extraction_runs.all()[:5],
             "order_form": order_form,
             "order_match": order_match,

@@ -20,7 +20,12 @@
     <div class="panel-header">
         <div>
             <h2>Сохранение приказа</h2>
-            <p>Совпадение ищется по регистрационному номеру. Если года в сроке работ нет, впишите «Отсутствует необходимость».</p>
+            <p>
+                Совпадение ищется по регистрационному номеру.
+                Проверьте извлечённые сведения и при необходимости
+                исправьте их.
+                Если срок не указан, оставьте поле даты пустым.
+            </p>
         </div>
     </div>
         {% if revocation %}
@@ -77,11 +82,15 @@
                 {% csrf_token %}
                 <input type="hidden" name="action" value="process">
                 <button class="button" type="submit">
-                    {% include "includes/icon.html" with name="check" %}Прочитать PDF
+                    {% include "includes/icon.html" with name="check" %}Повторить извлечение данных
                 </button>
             </form>
         </div>
-        <p class="small muted">Текст читается на этом компьютере. Внешняя модель для приказа не вызывается. Сроки сохраняются формой выше.</p>
+        <p class="small muted">
+            Текст документа распознаётся локально.
+            Извлечение сведений выполняется с помощью ИИ.
+            Проверьте данные перед сохранением приказа.
+        </p>
     </section>
 
     <section class="panel">
@@ -119,38 +128,104 @@
     <div class="panel-header">
         <div>
             <h2>Обязательства из документа</h2>
-            <p>{{ obligations|length }} записей по этому файлу</p>
+            <p>
+                {% if extracted_obligations %}
+                    {{ extracted_obligations|length }} извлечённых записей
+                {% else %}
+                    {{ obligations|length }} записей по этому файлу
+                {% endif %}
+            </p>
         </div>
-        <a class="link-arrow" href="{% url 'obligation_list' %}?q={{ document.doc_id|urlencode }}">В таблицу {% include "includes/icon.html" with name="arrow-right" %}</a>
+
+        <a class="link-arrow"
+           href="{% url 'obligation_list' %}?q={{ document.doc_id|urlencode }}">
+            В таблицу
+            {% include "includes/icon.html" with name="arrow-right" %}
+        </a>
     </div>
-    {% if obligations %}
+
+    {% if obligations or extracted_obligations %}
     <div class="table-wrap">
         <table>
-            <thead><tr><th>Объект</th><th>Требование</th><th>Состояние</th><th>Срок</th><th>Статус</th><th></th></tr></thead>
+            <thead>
+                <tr>
+                    <th>Объект</th>
+                    <th>Требование</th>
+                    <th>Состояние</th>
+                    <th>Срок</th>
+                    <th>Статус</th>
+                    <th></th>
+                </tr>
+            </thead>
+
             <tbody>
-            {% for item in obligations %}
-            <tr>
-                <td class="cell-main">{{ item.object.name }}</td>
-                <td>{{ item.requirement_type|default:"—" }}</td>
-                <td><span class="badge condition-{{ item.condition_level }}">{{ item.condition_label }}</span></td>
-                <td>
-                    {% if item.deadline %}
-                    <span class="timer-label timer-{{ item.urgency }}">{{ item.deadline_label }}</span>
-                    {% else %}
-                    {{ item.deadline_raw|default:"—" }}
-                    {% endif %}
-                </td>
-                <td><span class="badge {{ item.status }}">{{ item.get_status_display }}</span></td>
-                <td><a class="link-arrow" href="{% url 'obligation_detail' item.pk %}">Открыть {% include "includes/icon.html" with name="arrow-right" %}</a></td>
-            </tr>
-            {% endfor %}
+                {% for item in obligations %}
+                <tr>
+                    <td class="cell-main">
+                        {{ item.object.name }}
+                    </td>
+                    <td>
+                        {{ item.requirement_type|default:"—" }}
+                    </td>
+                    <td>
+                        <span class="badge condition-{{ item.condition_level }}">
+                            {{ item.condition_label }}
+                        </span>
+                    </td>
+                    <td>
+                        {% if item.deadline %}
+                        <span class="timer-label timer-{{ item.urgency }}">
+                            {{ item.deadline_label }}
+                        </span>
+                        {% else %}
+                            {{ item.deadline_raw|default:"—" }}
+                        {% endif %}
+                    </td>
+                    <td>
+                        <span class="badge {{ item.status }}">
+                            {{ item.get_status_display }}
+                        </span>
+                    </td>
+                    <td>
+                        <a class="link-arrow"
+                           href="{% url 'obligation_detail' item.pk %}">
+                            Открыть
+                            {% include "includes/icon.html" with name="arrow-right" %}
+                        </a>
+                    </td>
+                </tr>
+                {% endfor %}
+
+                {% for item in extracted_obligations %}
+                <tr>
+                    <td class="cell-main">
+                        {{ item.object_name|default:"—" }}
+                    </td>
+                    <td>
+                        {{ item.source_quote|default:item.requirement_type|default:"—" }}
+                    </td>
+                    <td>
+                        {{ item.condition_level|default:"—" }}
+                    </td>
+                    <td>
+                        {{ item.deadline_raw|default:item.deadline|default:"Не указан" }}
+                    </td>
+                    <td>
+                        <span class="badge draft">
+                            Требует проверки
+                        </span>
+                    </td>
+                    <td>—</td>
+                </tr>
+                {% endfor %}
             </tbody>
         </table>
     </div>
+
     {% else %}
     <div class="empty-state">
         {% include "includes/icon.html" with name="obligations" %}
-        <p>Обязательств пока нет. Впишите сроки в форме выше и сохраните приказ.</p>
+        <p>Обязательств пока нет. Выполните извлечение данных.</p>
     </div>
     {% endif %}
 </section>
