@@ -144,26 +144,19 @@ def health(request):
 def dashboard(request):
     today = timezone.localdate()
     sync_staff_notices(today)
-    active = active_obligations()
-    obligations_count = active.count()
-    draft_count = active.filter(status=ObligationStatus.DRAFT).count()
-    confirmed_count = active.filter(status=ObligationStatus.CONFIRMED).count()
-    overdue_count = active.filter(deadline__lt=today).count()
+
+    obligations_count = _filtered_obligations({}).count()
     attention = attention_obligations(today)[:8]
+
     context = {
         "documents_count": Document.objects.count(),
         "objects_count": HeritageObject.objects.count(),
         "obligations_count": obligations_count,
-        "draft_count": draft_count,
-        "confirmed_count": confirmed_count,
-        "overdue_count": overdue_count,
-        "confirmed_pct": _percent(confirmed_count, obligations_count),
-        "draft_pct": _percent(draft_count, obligations_count),
-        "overdue_pct": _percent(overdue_count, obligations_count),
         "recent_documents": Document.objects.prefetch_related("obligations")[:5],
         "attention": attention,
         "today": today,
     }
+
     return render(request, "heritage/dashboard.html", context)
 
 

@@ -4,26 +4,23 @@
 {% block page_kicker %}{{ today|date:"d E Y" }}{% endblock %}
 
 {% block content %}
-<section class="stats">
+<section class="stats" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
     <a class="stat-card" href="{% url 'document_list' %}">
         <span class="stat-icon">{% include "includes/icon.html" with name="documents" %}</span>
         <div class="stat-num">{{ documents_count }}</div>
         <div class="stat-label">документов</div>
     </a>
+
     <a class="stat-card" href="{% url 'object_list' %}">
         <span class="stat-icon">{% include "includes/icon.html" with name="objects" %}</span>
         <div class="stat-num">{{ objects_count }}</div>
         <div class="stat-label">объектов</div>
     </a>
-    <a class="stat-card is-warn" href="{% url 'obligation_list' %}?status=draft">
-        <span class="stat-icon">{% include "includes/icon.html" with name="clock" %}</span>
-        <div class="stat-num">{{ draft_count }}</div>
-        <div class="stat-label">черновиков</div>
-    </a>
-    <a class="stat-card is-bad" href="{% url 'obligation_list' %}?priority=overdue">
-        <span class="stat-icon">{% include "includes/icon.html" with name="alert" %}</span>
-        <div class="stat-num">{{ overdue_count }}</div>
-        <div class="stat-label">просрочено</div>
+
+    <a class="stat-card" href="{% url 'obligation_list' %}">
+        <span class="stat-icon">{% include "includes/icon.html" with name="obligations" %}</span>
+        <div class="stat-num">{{ obligations_count }}</div>
+        <div class="stat-label">обязательств</div>
     </a>
 </section>
 
@@ -44,7 +41,7 @@
                     <strong>{{ item.object.name }}</strong>
                     <span>{% if item.order_number %}№{{ item.order_number }}{% endif %}{% if item.issued_date %}{% if item.order_number %} · {% endif %}{{ item.issued_date|date:"d.m.Y" }}{% endif %}{% if item.valid_until %}{% if item.order_number or item.issued_date %} · {% endif %}до {{ item.valid_until|date:"d.m.Y" }}{% endif %}</span>
                 </span>
-                <span class="deadline-status">{{ item.get_status_display }}</span>
+                <span class="deadline-status">{{ item.execution_status_label }}</span>
                 <span class="deadline-when">{{ item.deadline|date:"d.m.Y" }}</span>
                 <span class="deadline-left timer-{{ item.urgency }}">{{ item.days_left_label }}</span>
             </a>
