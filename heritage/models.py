@@ -456,6 +456,41 @@ class Obligation(UUIDModel, TimestampedModel):
             return "сегодня"
         return f"осталось {days} дн."
 
+    @property
+    def execution_status(self) -> str:
+        if self.status == ObligationStatus.COMPLETED:
+            return "completed"
+
+        if self.status == ObligationStatus.REJECTED:
+            return "rejected"
+
+        if self.deadline and self.deadline < timezone.localdate():
+            return "overdue"
+
+        return "in_progress"
+
+    @property
+    def execution_status_label(self) -> str:
+        labels = {
+            "completed": "Выполнено",
+            "overdue": "Срок истёк",
+            "in_progress": "В процессе",
+            "rejected": "Отклонено",
+        }
+
+        return labels[self.execution_status]
+
+    @property
+    def legal_status_label(self) -> str:
+        labels = {
+            LegalStatus.ACTIVE: "Действует",
+            LegalStatus.EXPIRED: "Неактуален, срок истёк",
+            LegalStatus.SUPERSEDED: "Утратил силу",
+            LegalStatus.VOIDED: "Утратил силу",
+        }
+
+        return labels.get(self.legal_status, "Не определено")
+
 
 class WorkItem(UUIDModel, TimestampedModel):
     obligation = models.ForeignKey(

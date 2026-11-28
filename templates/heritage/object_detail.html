@@ -54,7 +54,7 @@
             <tbody>
             {% for item in obligations %}
             <tr>
-                <td class="cell-main">№{{ item.order_number|default:"—" }}<div class="cell-sub">{{ item.get_legal_status_display }}</div></td>
+                <td class="cell-main">№{{ item.order_number|default:"—" }}<div class="cell-sub">{{ item.legal_status_label }}</div></td>
                 <td><span class="timer-label timer-{{ item.project_works_traffic }}">{{ item.project_works_label }}</span></td>
                 <td><span class="timer-label timer-{{ item.production_works_traffic }}">{{ item.production_works_label }}</span></td>
                 <td>
@@ -94,7 +94,7 @@
             {% for item in history %}
             <tr>
                 <td>№{{ item.order_number|default:"—" }}</td>
-                <td>{{ item.get_legal_status_display }}</td>
+                <td>{{ item.legal_status_label }}</td>
                 <td>{{ item.voided_on|date:"d.m.Y"|default:"—" }}{% if item.void_reason %} · {{ item.void_reason }}{% endif %}</td>
                 <td><a class="link-arrow" href="{% url 'obligation_detail' item.pk %}">Открыть {% include "includes/icon.html" with name="arrow-right" %}</a></td>
             </tr>

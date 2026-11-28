@@ -26,7 +26,7 @@
         <a class="doc-feed-item" href="{% url 'obligation_detail' item.pk %}">
             <div>
                 <div class="doc-feed-title">{{ item.object.name }}</div>
-                <div class="cell-sub">№{{ item.order_number|default:"—" }} · {{ item.get_legal_status_display }}{% if item.void_reason %} · {{ item.void_reason }}{% endif %}</div>
+                <div class="cell-sub">№{{ item.order_number|default:"—" }} · {{ item.legal_status_label }}{% if item.void_reason %} · {{ item.void_reason }}{% endif %}</div>
             </div>
             <div class="doc-feed-meta">
                 <span>{% if item.voided_on %}{{ item.voided_on|date:"d.m.Y" }}{% else %}{{ item.issued_date|date:"d.m.Y" }}{% endif %}</span>
