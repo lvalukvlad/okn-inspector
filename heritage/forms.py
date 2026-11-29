@@ -212,47 +212,128 @@ class ObligationFilterForm(forms.Form):
     )
 
 
+
 class OrderSaveForm(forms.Form):
-    registration_number = forms.CharField(required=False, label="Регистрационный номер")
-    order_number = forms.CharField(required=False, label="Номер приказа")
-    object_name = forms.CharField(required=False, label="Название")
-    address = forms.CharField(required=False, label="Адрес")
-    category = forms.CharField(required=False, label="Категория объекта")
-    kind = forms.CharField(required=False, label="Вид")
-    issued_date = forms.DateField(required=False, label="Дата приказа", widget=_DateInput())
-    project_works_raw = forms.CharField(
+    registration_number = forms.CharField(
         required=False,
-        label="Проектные работы",
-        widget=forms.TextInput(attrs={"placeholder": "дата или «Отсутствует необходимость»"}),
+        label="Регистрационный номер",
     )
-    project_works_date = forms.DateField(
+
+    order_number = forms.CharField(
         required=False,
-        label="Срок проектных работ",
-        widget=_DateInput(),
+        label="Номер приказа",
     )
-    production_works_raw = forms.CharField(
+
+    object_name = forms.CharField(
         required=False,
-        label="Производственные работы",
-        widget=forms.TextInput(attrs={"placeholder": "дата или «Отсутствует необходимость»"}),
+        label="Название",
     )
-    production_works_date = forms.DateField(
+
+    address = forms.CharField(
         required=False,
-        label="Срок производственных работ",
+        label="Адрес",
+    )
+
+    category = forms.CharField(
+        required=False,
+        label="Категория объекта",
+    )
+
+    kind = forms.CharField(
+        required=False,
+        label="Вид",
+    )
+
+    issued_date = forms.DateField(
+        required=False,
+        label="Дата приказа",
         widget=_DateInput(),
     )
 
+    project_works_raw = forms.CharField(
+        required=False,
+        label="Проектные работы",
+        widget=forms.TextInput(
+            attrs={
+                "placeholder": "Например: 2025–2028",
+            }
+        ),
+    )
+
+    project_works_date = forms.DateField(
+        required=False,
+        widget=forms.HiddenInput(),
+    )
+
+    production_works_raw = forms.CharField(
+        required=False,
+        label="Производственные работы",
+        widget=forms.TextInput(
+            attrs={
+                "placeholder": "Например: 2025–2029",
+            }
+        ),
+    )
+
+    production_works_date = forms.DateField(
+        required=False,
+        widget=forms.HiddenInput(),
+    )
+
     def clean(self):
+        from .services.orders import normalize_work, parse_date
+
         cleaned = super().clean()
+
         if not (cleaned.get("object_name") or "").strip() and not (
             cleaned.get("order_number") or ""
         ).strip():
-            raise forms.ValidationError("Укажите название объекта или номер приказа.")
-        reg = (cleaned.get("registration_number") or "").strip()
-        if reg and HeritageObject.objects.filter(registration_number__iexact=reg).count() > 1:
             raise forms.ValidationError(
-                "В базе несколько объектов с этим регистрационным номером. Оставьте один."
+                "Укажите название объекта или номер приказа."
             )
+
+        reg = (cleaned.get("registration_number") or "").strip()
+
+        if reg and HeritageObject.objects.filter(
+            registration_number__iexact=reg
+        ).count() > 1:
+            raise forms.ValidationError(
+                "В базе найдено несколько объектов "
+                "с таким регистрационным номером."
+            )
+
+        # Обработка сроков проектных и производственных работ.
+        for prefix in ("project_works", "production_works"):
+            raw_field = f"{prefix}_raw"
+            date_field = f"{prefix}_date"
+
+            raw = (cleaned.get(raw_field) or "").strip()
+
+            initial_raw = (
+                self.initial.get(raw_field) or ""
+            ).strip()
+
+            # Если пользователь не менял исходный срок,
+            # сохраняем ранее извлечённую дату.
+            if raw == initial_raw:
+                explicit_date = parse_date(
+                    self.initial.get(date_field)
+                )
+            else:
+                # Если срок изменён, старая дата
+                # больше не должна использоваться.
+                explicit_date = None
+
+            normalized_raw, normalized_date = normalize_work(
+                raw,
+                explicit_date,
+            )
+
+            cleaned[raw_field] = normalized_raw
+            cleaned[date_field] = normalized_date
+
         return cleaned
+
 
 
 class MapFilterForm(forms.Form):

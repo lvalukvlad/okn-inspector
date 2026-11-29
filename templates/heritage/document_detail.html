@@ -1,3 +1,4 @@
+
 {% extends "base.html" %}
 {% block title %}{{ document.doc_id }} · ОКН.Инспектор{% endblock %}
 {% block page_title %}Карточка документа{% endblock %}
@@ -10,9 +11,11 @@
         <h1>{{ document.filename|default:document.doc_id }}</h1>
         <p class="muted mono">{{ document.doc_id }}</p>
     </div>
+
     <div class="head-actions">
-        <span class="badge {{ document.status }}">{{ document.get_status_display }}</span>
-        {% if document.document_type %}<span class="badge outline">{{ document.document_type }}</span>{% endif %}
+        <span class="badge {{ document.status }}">
+            {{ document.get_status_display }}
+        </span>
     </div>
 </div>
 
@@ -21,109 +24,190 @@
         <div>
             <h2>Сохранение приказа</h2>
             <p>
-                Совпадение ищется по регистрационному номеру.
-                Проверьте извлечённые сведения и при необходимости
-                исправьте их.
-                Если срок не указан, оставьте поле даты пустым.
+                Проверьте автоматически извлечённые сведения
+                и при необходимости исправьте их перед сохранением.
             </p>
         </div>
     </div>
-        {% if revocation %}
-        <p class="form-error">В тексте есть фраза «признать утратившим силу». Приказ сам в архив не уходит: дату и основание укажите на карточке обязательства.</p>
-        {% endif %}
-        {% if read_error %}
-        <p class="form-error">{{ read_error }}</p>
-        {% endif %}
-        {% if order_match.hint %}
-    <p class="small">{{ order_match.hint }}</p>
-    {% endif %}
-    <form method="post" class="form-grid">
+
+    <form method="post" class="form-grid" id="order-form">
         {% csrf_token %}
-        <label class="field"><span>Регистрационный номер</span>{{ order_form.registration_number }}</label>
-        <label class="field"><span>Номер приказа</span>{{ order_form.order_number }}</label>
-        <label class="field"><span>Название</span>{{ order_form.object_name }}</label>
-        <label class="field"><span>Адрес</span>{{ order_form.address }}</label>
-        <label class="field"><span>Категория объекта</span>{{ order_form.category }}</label>
-        <label class="field"><span>Вид</span>{{ order_form.kind }}</label>
-        <label class="field"><span>Дата приказа</span>{{ order_form.issued_date }}</label>
-        <label class="field"><span>Проектные работы</span>{{ order_form.project_works_raw }}</label>
-        <label class="field"><span>Срок проектных работ</span>{{ order_form.project_works_date }}</label>
-        <label class="field"><span>Производственные работы</span>{{ order_form.production_works_raw }}</label>
-        <label class="field"><span>Срок производственных работ</span>{{ order_form.production_works_date }}</label>
-        {% if order_form.errors %}
-        <div class="form-error full">{{ order_form.errors }}</div>
-        {% endif %}
-        <div class="actions full">
-            <button class="button" type="submit" name="action" value="check">Проверить номер</button>
-            {% if order_match.mode == "branch" %}
-            <button class="button button-primary" type="submit" name="action" value="save_as_new">Сохранить как новый</button>
-            {% else %}
-            <button class="button button-primary" type="submit" name="action" value="save">Сохранить</button>
-            {% endif %}
+
+        <label class="field">
+            <span>Регистрационный номер</span>
+            {{ order_form.registration_number }}
+        </label>
+
+        <label class="field">
+            <span>Номер приказа</span>
+            {{ order_form.order_number }}
+        </label>
+
+        <label class="field">
+            <span>Название</span>
+            {{ order_form.object_name }}
+        </label>
+
+        <label class="field">
+            <span>Адрес</span>
+            {{ order_form.address }}
+        </label>
+
+        <label class="field">
+            <span>Категория объекта</span>
+            {{ order_form.category }}
+        </label>
+
+        <label class="field">
+            <span>Вид</span>
+            {{ order_form.kind }}
+        </label>
+
+        <label class="field full">
+            <span>Дата приказа</span>
+            {{ order_form.issued_date }}
+        </label>
+
+        <label class="field">
+            <span>Проектные работы</span>
+            {{ order_form.project_works_raw }}
+        </label>
+
+        <label class="field">
+            <span>Производственные работы</span>
+            {{ order_form.production_works_raw }}
+        </label>
+
+        <!-- Внутренние даты для контроля сроков -->
+        <div hidden>
+            {{ order_form.project_works_date }}
+            {{ order_form.production_works_date }}
         </div>
+
+        {% if order_form.errors %}
+        <div class="document-notice error full" role="alert">
+            {{ order_form.errors }}
+        </div>
+        {% endif %}
+
+        <div class="document-actions full">
+
+            <button class="button"
+                    type="submit"
+                    name="action"
+                    value="check">
+                Проверить номер
+            </button>
+
+            {% if order_match.mode == "branch" %}
+            <button class="button button-primary"
+                    type="submit"
+                    name="action"
+                    value="save_as_new">
+                Сохранить как новый
+            </button>
+            {% else %}
+            <button class="button button-primary"
+                    type="submit"
+                    name="action"
+                    value="save">
+                Сохранить
+            </button>
+            {% endif %}
+
+            <button class="button"
+                    type="submit"
+                    form="extraction-form"
+                    id="retry-extraction">
+                Повторить извлечение данных
+            </button>
+
+        </div>
+
+        {% if messages %}
+        <div class="document-notices full">
+            {% for message in messages %}
+            <div class="document-notice {{ message.tags }}"
+                 role="status">
+                {{ message }}
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        
+
+        {% if read_error %}
+        <div class="document-notice error full" role="alert">
+            Не удалось прочитать документ.
+            Повторите попытку извлечения данных
+            или заполните сведения вручную.
+        </div>
+        {% endif %}
+
+        {% if revoked_orders %}
+        <div class="document-notice warning full">
+            <strong>Приказы, утратившие силу</strong>
+
+            {% for order in revoked_orders %}
+            <p>
+                Приказ № {{ order.order_number }}
+
+                {% if order.issued_date %}
+                    от {{ order.issued_date|date:"d.m.Y" }}
+                {% endif %}
+
+                {% if order.url %}
+                    — <a class="link" href="{{ order.url }}">
+                        Открыть карточку приказа
+                    </a>
+                {% else %}
+                    — не найден в системе.
+                {% endif %}
+            </p>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <div id="extraction-progress"
+             class="document-notice info full"
+             role="status"
+             hidden>
+            <span class="extraction-spinner"></span>
+            Выполняется извлечение данных.
+            Пожалуйста, подождите.
+        </div>
+
     </form>
+
+    <!-- Отдельная форма повторного извлечения -->
+    <form method="post" id="extraction-form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="process">
+    </form>
+
 </section>
 
-<div class="grid-2">
-    <section class="panel">
-        <div class="panel-header">
-            <div>
-                <h2>Файл</h2>
-                <p>Загружен {{ document.uploaded_at|date:"d.m.Y H:i" }}</p>
-            </div>
+<section class="panel">
+    <div class="panel-header">
+        <div>
+            <h2>Файл</h2>
+            <p>
+                Загружен {{ document.uploaded_at|date:"d.m.Y H:i" }}
+            </p>
         </div>
+    </div>
 
-        {% if document.file %}
-        <p><a class="link-arrow" href="{{ document.file.url }}" target="_blank" rel="noopener">Открыть исходный файл {% include "includes/icon.html" with name="arrow-right" %}</a></p>
-        {% endif %}
-
-        <div class="process-bar">
-            <form method="post">
-                {% csrf_token %}
-                <input type="hidden" name="action" value="process">
-                <button class="button" type="submit">
-                    {% include "includes/icon.html" with name="check" %}Повторить извлечение данных
-                </button>
-            </form>
-        </div>
-        <p class="small muted">
-            Текст документа распознаётся локально.
-            Извлечение сведений выполняется с помощью ИИ.
-            Проверьте данные перед сохранением приказа.
-        </p>
-    </section>
-
-    <section class="panel">
-        <div class="panel-header">
-            <div>
-                <h2>Запуски extraction</h2>
-                <p>Аудит обработки документа</p>
-            </div>
-        </div>
-        {% if extraction_runs %}
-        <div class="table-wrap" style="border: 0; box-shadow: none;">
-            <table>
-                <thead><tr><th>Модель</th><th>Токены</th><th>Когда</th></tr></thead>
-                <tbody>
-                {% for run in extraction_runs %}
-                <tr>
-                    <td class="cell-main">{{ run.model }}</td>
-                    <td>{{ run.prompt_tokens }} / {{ run.completion_tokens }}</td>
-                    <td class="cell-sub">{{ run.created_at|date:"d.m.Y H:i" }}</td>
-                </tr>
-                {% endfor %}
-                </tbody>
-            </table>
-        </div>
-        {% else %}
-        <div class="empty-state">
-            {% include "includes/icon.html" with name="chat" %}
-            <p>Extraction ещё не запускался.</p>
-        </div>
-        {% endif %}
-    </section>
-</div>
-
+    {% if document.file %}
+    <a class="link-arrow"
+       href="{{ document.file.url }}"
+       target="_blank"
+       rel="noopener">
+        Открыть исходный файл
+        {% include "includes/icon.html" with name="arrow-right" %}
+    </a>
+    {% endif %}
+</section>
 
 <section class="panel" style="margin-top: 18px;">
     <div class="panel-header">
@@ -132,6 +216,7 @@
                 Состав (перечень) и сроки (периодичность) работ
                 по сохранению объекта культурного наследия
             </h2>
+
             <p>
                 {% if extracted_obligations %}
                     {{ extracted_obligations|length }} извлечённых записей
@@ -148,7 +233,7 @@
         </a>
     </div>
 
-    {% if obligations or extracted_obligations %}
+    {% if extracted_obligations or obligations %}
     <div class="table-wrap">
         <table class="preservation-table">
             <thead>
@@ -164,36 +249,56 @@
             <tbody>
                 {% if extracted_obligations %}
 
-                {% for item in extracted_obligations %}
-                <tr>
-                    <td style="text-align: center;">
-                        {{ item.row_number|default:forloop.counter }}.
-                    </td>
+                    {% for item in extracted_obligations %}
+                    <tr>
+                        <td style="text-align: center;">
+                            {{ item.row_number|default:forloop.counter }}.
+                        </td>
 
-                    <td style="white-space: pre-line;">
-                        {{ item.work_name|default:item.source_quote|default:"—" }}
-                    </td>
+                        <td style="white-space: pre-line;">
+                            {{ item.work_name|default:item.source_quote|default:"—" }}
+                        </td>
 
-                    <td style="text-align: center; white-space: pre-line;">
-                        {{ item.deadline_raw|default:"—" }}
-                    </td>
+                        <td style="text-align: center; white-space: pre-line;">
+                            {{ item.deadline_raw|default:"—" }}
+                        </td>
 
-                     {% if not item.note_covered %}
-                     <td rowspan="{{ item.note_rowspan|default:1 }}"
-                        style="vertical-align: top;
-                            white-space: pre-line;
-                            text-align: center;">
-                        {{ item.table_note|default_if_none:"" }}
-                   </td>
-                {% endif %}
+                        {% if not item.note_covered %}
+                        <td rowspan="{{ item.note_rowspan|default:1 }}"
+                            style="vertical-align: top;
+                                   white-space: pre-line;
+                                   text-align: center;">
+                            {{ item.table_note|default_if_none:"" }}
+                        </td>
+                        {% endif %}
 
-                    <td style="text-align: center;">
-                        <span class="badge draft">
-                            Требует проверки
-                        </span>
-                    </td>
-                </tr>
-                {% endfor %}
+                        <td style="text-align: center;">
+                            <span class="badge draft">
+                                Требует проверки
+                            </span>
+                        </td>
+                    </tr>
+                    {% endfor %}
+
+                {% else %}
+
+                    {% for item in obligations %}
+                    <tr>
+                        <td>{{ forloop.counter }}.</td>
+                        <td>
+                            {{ item.requirement_type|default:item.source_quote|default:"—" }}
+                        </td>
+                        <td>
+                            {{ item.deadline_raw|default:"—" }}
+                        </td>
+                        <td>—</td>
+                        <td>
+                            <span class="badge {{ item.status }}">
+                                {{ item.get_status_display }}
+                            </span>
+                        </td>
+                    </tr>
+                    {% endfor %}
 
                 {% endif %}
             </tbody>
@@ -203,7 +308,10 @@
     {% else %}
     <div class="empty-state">
         {% include "includes/icon.html" with name="obligations" %}
-        <p>Обязательств пока нет. Выполните извлечение данных.</p>
+        <p>
+            Данные о работах пока отсутствуют.
+            Выполните извлечение данных.
+        </p>
     </div>
     {% endif %}
 </section>

@@ -100,15 +100,17 @@
         </header>
 
         <main class="content">
-            {% if messages %}
-            <div class="toast-stack">
-                {% for message in messages %}
-                <div class="toast {{ message.tags }}" role="status">
-                    <span class="toast-dot"></span>
-                    <span>{{ message }}</span>
+            {% if request.resolver_match.url_name != 'document_detail' %}
+                {% if messages %}
+                <div class="toast-stack">
+                    {% for message in messages %}
+                    <div class="toast {{ message.tags }}" role="status">
+                        <span class="toast-dot"></span>
+                        <span>{{ message }}</span>
+                    </div>
+                    {% endfor %}
                 </div>
-                {% endfor %}
-            </div>
+                {% endif %}
             {% endif %}
             {% block content %}{% endblock %}
         </main>

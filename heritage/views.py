@@ -160,40 +160,62 @@ def dashboard(request):
     return render(request, "heritage/dashboard.html", context)
 
 
+
 @login_required
 def document_list(request):
-    form = DocumentUploadForm(request.POST or None, request.FILES or None)
+    form = DocumentUploadForm(
+        request.POST or None,
+        request.FILES or None,
+    )
+
     if request.method == "POST" and form.is_valid():
         document = form.save(commit=False)
+
         document.filename = Path(document.file.name).name
         document.doc_id = _make_doc_id(document.filename)
         document.save()
+
         try:
             extract_order_preview(document)
 
-        except (DocumentReadError, LLMError, RuntimeError, ValueError) as exc:
+        except (DocumentReadError, LLMError, RuntimeError, ValueError):
             messages.error(
                 request,
-                f"Документ загружен, но извлечение данных не удалось: {exc}"
+                "Не удалось автоматически извлечь данные "
+                "из документа. Повторите попытку "
+                "или заполните сведения вручную."
             )
 
         else:
             messages.success(
                 request,
-                "Документ обработан. Проверьте извлечённые данные."
+                "Данные успешно извлечены. "
+                "Проверьте сведения перед сохранением."
             )
 
-        return redirect("document_detail", pk=document.pk)
+        return redirect(
+            "document_detail",
+            pk=document.pk,
+        )
 
     documents = (
         Document.objects.prefetch_related("obligations")
-        .annotate(order_date=Max("obligations__issued_date"))
-        .order_by(F("order_date").desc(nulls_last=True), "-uploaded_at")
+        .annotate(
+            order_date=Max("obligations__issued_date")
+        )
+        .order_by(
+            F("order_date").desc(nulls_last=True),
+            "-uploaded_at",
+        )
     )
+
     return render(
         request,
         "heritage/document_list.html",
-        {"documents": documents, "form": form},
+        {
+            "documents": documents,
+            "form": form,
+        },
     )
 
 
@@ -262,78 +284,219 @@ def _document_text_note(document: Document) -> tuple[bool, str]:
     return revocation, error
 
 
+
 @login_required
 def document_detail(request, pk):
     document = get_object_or_404(Document, pk=pk)
-    order_form = OrderSaveForm(initial=_order_initial(document))
-    order_match = _order_match_from_data(order_form.initial)
+
+    initial_data = _order_initial(document)
+
+    order_form = OrderSaveForm(
+        initial=initial_data,
+    )
+
+    order_match = _order_match_from_data(initial_data)
+
     if request.method == "POST":
         action = request.POST.get("action")
-        if action in {"check", "save", "save_as_new"}:
-            order_form = OrderSaveForm(request.POST)
+
+        # Проверка регистрационного номера.
+        if action == "check":
+
+            order_form = OrderSaveForm(
+                request.POST,
+                initial=initial_data,
+            )
+
+            reg = request.POST.get(
+                "registration_number", ""
+            ).strip()
+
+            order_match = _order_match_from_data(
+                request.POST
+            )
+
+            if not reg or not reg.isdigit():
+                messages.error(
+                    request,
+                    "Проверьте правильность "
+                    "регистрационного номера."
+                )
+
+            elif HeritageObject.objects.filter(
+                registration_number__iexact=reg
+            ).count() > 1:
+                messages.warning(
+                    request,
+                    "В системе найдено несколько объектов "
+                    "с таким регистрационным номером. "
+                    "Необходима ручная проверка."
+                )
+
+            elif order_match.mode == "new":
+                messages.info(
+                    request,
+                    "Объект с указанным регистрационным "
+                    "номером не найден. При сохранении "
+                    "будет создана новая карточка объекта."
+                )
+
+            elif order_match.mode == "update":
+                messages.success(
+                    request,
+                    "Объект и приказ найдены. "
+                    "При сохранении существующая "
+                    "карточка приказа будет обновлена."
+                )
+
+            elif order_match.mode == "branch":
+                messages.success(
+                    request,
+                    "Объект с указанным регистрационным "
+                    "номером найден. Новый приказ будет "
+                    "привязан к существующему объекту."
+                )
+
+        # Сохранение приказа.
+        elif action in {"save", "save_as_new"}:
+
+            order_form = OrderSaveForm(
+                request.POST,
+                initial=initial_data,
+            )
+
             if order_form.is_valid():
-                order_match = _order_match_from_data(order_form.cleaned_data)
-                if action == "check":
-                    messages.info(request, order_match.hint)
+
+                order_match = _order_match_from_data(
+                    order_form.cleaned_data
+                )
+
+                try:
+                    obligation = save_order(
+                        document,
+                        order_form.cleaned_data,
+                        as_new=action == "save_as_new",
+                    )
+
+                except OrderConflict as exc:
+                    order_match = exc.match
+
+                    messages.error(
+                        request,
+                        str(exc),
+                    )
+
                 else:
-                    try:
-                        obligation = save_order(
-                            document,
-                            order_form.cleaned_data,
-                            as_new=action == "save_as_new",
-                        )
-                    except OrderConflict as exc:
-                        order_match = exc.match
-                        messages.error(request, str(exc))
-                    else:
-                        refresh_forecast(obligation)
-                        sync_staff_notices()
-                        messages.success(request, "Приказ сохранён.")
-                        return redirect("obligation_detail", pk=obligation.pk)
+                    refresh_forecast(obligation)
+                    sync_staff_notices()
+
+                    messages.success(
+                        request,
+                        "Приказ успешно сохранён."
+                    )
+
+                    return redirect(
+                        "obligation_detail",
+                        pk=obligation.pk,
+                    )
+
             else:
-                order_match = _order_match_from_data(request.POST)
+                order_match = _order_match_from_data(
+                    request.POST
+                )
+
+        # Повторное извлечение данных.
         elif action == "process":
+
             if document.obligations.exists():
                 messages.warning(
                     request,
-                    "Приказ уже сохранён. Используйте редактирование карточки."
+                    "Приказ уже сохранён. "
+                    "Для изменения сведений используйте "
+                    "редактирование карточки приказа."
                 )
-                return redirect("document_detail", pk=document.pk)
+
+                return redirect(
+                    "document_detail",
+                    pk=document.pk,
+                )
 
             try:
                 extract_order_preview(document)
 
-            except (DocumentReadError, LLMError, RuntimeError, ValueError) as exc:
-                messages.error(request, str(exc))
+            except (
+                DocumentReadError,
+                LLMError,
+                RuntimeError,
+                ValueError,
+            ):
+                messages.error(
+                    request,
+                    "Не удалось автоматически извлечь "
+                    "данные из документа. "
+                    "Повторите попытку или заполните "
+                    "сведения вручную."
+                )
 
             else:
                 messages.success(
                     request,
-                    "Данные извлечены. Проверьте заполненные поля."
+                    "Данные успешно извлечены. "
+                    "Проверьте сведения перед сохранением."
                 )
 
-            return redirect("document_detail", pk=document.pk)
-        if action == "reindex":
-            try:
-                result = ingest_document(document, extract=False)
-            except (DocumentReadError, RuntimeError, ValueError) as exc:
-                messages.error(request, f"Ошибка индексации: {exc}")
-            else:
-                messages.success(request, f"Переиндексировано: {result.chunks} чанков.")
-            return redirect("document_detail", pk=document.pk)
+            return redirect(
+                "document_detail",
+                pk=document.pk,
+            )
 
-    obligations = order_obligations(document.obligations.select_related("object"))
+        # Переиндексация документа.
+        elif action == "reindex":
+
+            try:
+                result = ingest_document(
+                    document,
+                    extract=False,
+                )
+
+            except (
+                DocumentReadError,
+                RuntimeError,
+                ValueError,
+            ):
+                messages.error(
+                    request,
+                    "Не удалось обновить данные документа."
+                )
+
+            else:
+                messages.success(
+                    request,
+                    "Данные документа успешно обновлены."
+                )
+
+            return redirect(
+                "document_detail",
+                pk=document.pk,
+            )
+
+    obligations = order_obligations(
+        document.obligations.select_related("object")
+    )
+
     revocation, read_error = _document_text_note(document)
+
     return render(
         request,
         "heritage/document_detail.html",
         {
             "document": document,
             "obligations": obligations,
+
             "extracted_obligations": (
                 document.metadata or {}
             ).get("extracted_obligations", []),
-            "extraction_runs": document.extraction_runs.all()[:5],
+
             "order_form": order_form,
             "order_match": order_match,
             "revocation": revocation,
