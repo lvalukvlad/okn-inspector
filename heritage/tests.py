@@ -33,7 +33,14 @@ from heritage.models import (
 from heritage.services.notices import sync_staff_notices
 from heritage.services.geocode import address_query, geocode_objects, precision_of
 from heritage.services.object_search import build_index, rank_queryset
-from heritage.services.order_text import facts_from_order_text
+from heritage.services.order_text import (
+    date_not_before_issue,
+    facts_from_order_text,
+    keep_work_raw,
+    pages_until_works,
+    text_layer,
+    work_period,
+)
 from heritage.services.orders import (
     add_years,
     backfill_order_numbers,
@@ -623,6 +630,65 @@ class OrderFieldTests(TestCase):
         self.assertIsNone(phrase["project_works_date"])
         self.assertEqual(phrase["production_works_raw"], "2028")
         self.assertEqual(phrase["production_works_date"], date(2028, 12, 31))
+
+    def test_ocr_block_stops_before_the_rest_of_the_scan(self):
+        pages = [
+            "приказ",
+            "2. Проектные работы 2026-2027",
+            "3. Производственные работы 2028",
+            "следующая страница",
+            "акт и фотографии",
+        ]
+        kept = pages_until_works(pages)
+        self.assertEqual(kept, pages[:4])
+
+    def test_scan_line_keeps_the_year_range_not_the_letter_date(self):
+        facts = facts_from_order_text(
+            "2. проектные работы по сохранению объекта. 2026-2027 тт. 12.12.2025 "
+            "производственные работы по сохранению 2026-2030 гг. "
+            "содержание, использование постоянно"
+        )
+        self.assertEqual(facts["project_works_raw"], "2026-2027")
+        self.assertEqual(facts["project_works_date"], date(2027, 12, 31))
+        self.assertEqual(facts["production_works_raw"], "2026-2030")
+        self.assertEqual(facts["production_works_date"], date(2030, 12, 31))
+
+    def test_work_year_before_the_order_is_not_a_deadline(self):
+        issued = date(2024, 7, 16)
+        self.assertIsNone(date_not_before_issue(date(2004, 12, 31), issued))
+        self.assertEqual(keep_work_raw("2004", issued), "")
+        self.assertEqual(
+            date_not_before_issue(date(2027, 12, 31), issued),
+            date(2027, 12, 31),
+        )
+        self.assertEqual(keep_work_raw("2026-2030", issued), "2026-2030")
+        self.assertEqual(keep_work_raw("не требуется", issued), "не требуется")
+
+    def test_not_required_is_not_a_date(self):
+        raw, parsed = work_period("не требуется письмо")
+        self.assertEqual(raw, "не требуется")
+        self.assertIsNone(parsed)
+
+    def test_letter_date_is_not_a_work_deadline(self):
+        raw, parsed = work_period("по сохранению объекта 12.12.2025")
+        self.assertEqual(raw, "")
+        self.assertIsNone(parsed)
+        raw, parsed = work_period("от 14.01.2026")
+        self.assertEqual(raw, "")
+        self.assertIsNone(parsed)
+        raw, parsed = work_period("31.12.2030")
+        self.assertEqual(parsed, date(2030, 12, 31))
+
+    def test_empty_pdf_is_not_sent_to_ocr_unless_asked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scan.pdf"
+            path.write_bytes(b"not a pdf")
+            with patch("heritage.services.order_text.ocr_until_works") as mocked:
+                self.assertEqual(text_layer(path, ocr=False), "")
+                mocked.assert_not_called()
+                mocked.return_value = "проектные работы 2027 производственные работы 2028"
+                self.assertIn("проектные", text_layer(path, ocr=True))
+                mocked.assert_called_once()
 
     def test_phrase_is_not_a_deadline(self):
         raw, parsed = normalize_work(" отсутствует необходимость ")
