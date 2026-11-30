@@ -137,10 +137,14 @@ class ObligationViewTests(BaseViewTest):
         self.assertNotContains(response, "Псковская область")
 
     def test_edit_action_preserves_status(self):
+        original_requirement_type = self.obligation.requirement_type
+        original_source_quote = self.obligation.source_quote
+
         response = self.client.post(
             reverse("obligation_detail", args=[self.obligation.pk]),
             {
                 "action": "save",
+                "notes": "Новое примечание",
                 "requirement_type": "ремонт",
                 "source_quote": "Новая цитата",
             },
@@ -154,12 +158,16 @@ class ObligationViewTests(BaseViewTest):
             ObligationStatus.IN_PROGRESS,
         )
         self.assertEqual(
+            self.obligation.notes,
+            "Новое примечание",
+        )
+        self.assertEqual(
             self.obligation.requirement_type,
-            "ремонт",
+            original_requirement_type,
         )
         self.assertEqual(
             self.obligation.source_quote,
-            "Новая цитата",
+            original_source_quote,
         )
 
 

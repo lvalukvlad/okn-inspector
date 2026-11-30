@@ -748,21 +748,37 @@ def _save_obligation_card(obligation: Obligation, form: ObligationEditForm) -> O
     heritage_object.category = (form.cleaned_data.get("category") or "").strip()[:50]
     heritage_object.save()
 
+    works_changed = any(
+    field in form.changed_data
+    for field in (
+            "project_works_raw",
+            "production_works_raw",
+        )
+    )
+
     obligation = form.save(commit=False)
-    project_raw, project_date = normalize_work(
-        form.cleaned_data.get("project_works_raw"),
-        form.cleaned_data.get("project_works_date"),
+
+    obligation.project_works_raw = form.cleaned_data.get(
+        "project_works_raw", ""
     )
-    production_raw, production_date = normalize_work(
-        form.cleaned_data.get("production_works_raw"),
-        form.cleaned_data.get("production_works_date"),
+    obligation.project_works_date = form.cleaned_data.get(
+        "project_works_date"
     )
-    obligation.project_works_raw = project_raw
-    obligation.project_works_date = project_date
-    obligation.production_works_raw = production_raw
-    obligation.production_works_date = production_date
+
+    obligation.production_works_raw = form.cleaned_data.get(
+        "production_works_raw", ""
+    )
+    obligation.production_works_date = form.cleaned_data.get(
+        "production_works_date"
+    )
+
     apply_legal_status(obligation)
-    sync_deadline_from_works(obligation)
+
+    sync_deadline_from_works(
+        obligation,
+        clear_missing=works_changed,
+    )
+
     obligation.save()
     return obligation
 
