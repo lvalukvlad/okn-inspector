@@ -212,12 +212,21 @@ class DocumentViewTests(BaseViewTest):
             b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF",
             content_type="application/pdf",
         )
+
         response = self.client.post(
             reverse("document_list"),
-            {"file": upload, "document_type": "охранное_обязательство"},
+            {"file": upload},
         )
+
         self.assertEqual(response.status_code, 302)
+
         document = Document.objects.get(filename="obligation.pdf")
+
+        self.assertEqual(
+            document.document_type,
+            "охранное_обязательство",
+        )
+
         mock_extract.assert_called_once()
         self.assertEqual(mock_extract.call_args.args[0].pk, document.pk)
         self.assertFalse(document.obligations.exists())
@@ -232,7 +241,10 @@ class DocumentViewTests(BaseViewTest):
         )
         response = self.client.post(reverse("document_list"), {"file": upload})
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Нужен файл PDF")
+        self.assertContains(
+            response,
+            "Выберите документ в формате PDF."
+        )
         self.assertFalse(Document.objects.filter(filename="obligation.txt").exists())
 
     @patch("heritage.views.extract_order_preview")
@@ -279,7 +291,268 @@ class DocumentViewTests(BaseViewTest):
             self.assertEqual(response.context["order_form"].initial["object_name"], "Новый объект")
         self.assertFalse(document.obligations.exists())
         self.assertFalse(HeritageObject.objects.filter(name="Новый объект").exists())
+    @patch("heritage.views.extract_order_preview")
+    def test_upload_long_filename(self, mock_extract):
+        with tempfile.TemporaryDirectory() as folder:
+            with override_settings(MEDIA_ROOT=folder):
 
+                for length in (120, 240):
+                    with self.subTest(length=length):
+
+                        filename = "Приказ_" + "а" * length + ".pdf"
+
+                        content = b"%PDF-1.4\n%%EOF"
+
+                        upload = SimpleUploadedFile(
+                            filename,
+                            content,
+                            content_type="application/pdf",
+                        )
+
+                        response = self.client.post(
+                            reverse("document_list"),
+                            {"file": upload},
+                        )
+
+                        self.assertEqual(response.status_code, 302)
+
+                        document = Document.objects.get(
+                            filename=filename
+                        )
+
+                        self.assertEqual(
+                            document.filename,
+                            filename,
+                        )
+
+                        self.assertLessEqual(
+                            len(document.doc_id),
+                            200,
+                        )
+
+                        self.assertLess(
+                            len(document.file.name),
+                            100,
+                        )
+
+                        self.assertTrue(
+                            document.file.storage.exists(
+                                document.file.name
+                            )
+                        )
+
+                        with document.file.open("rb") as saved_file:
+                            self.assertEqual(
+                                saved_file.read(),
+                                content,
+                            )
+
+                self.assertEqual(mock_extract.call_count, 2)
+
+    @patch("heritage.views.extract_order_preview")
+    def test_upload_duplicate_filename(self, mock_extract):
+        with tempfile.TemporaryDirectory() as folder:
+            with override_settings(MEDIA_ROOT=folder):
+
+                filename = "Приказ_" + "а" * 220 + ".pdf"
+
+                for content in (
+                    b"%PDF-1.4\nfirst\n%%EOF",
+                    b"%PDF-1.4\nsecond\n%%EOF",
+                ):
+                    upload = SimpleUploadedFile(
+                        filename,
+                        content,
+                        content_type="application/pdf",
+                    )
+
+                    response = self.client.post(
+                        reverse("document_list"),
+                        {"file": upload},
+                    )
+
+                    self.assertEqual(response.status_code, 302)
+
+                documents = list(
+                    Document.objects.filter(filename=filename)
+                )
+
+                self.assertEqual(len(documents), 2)
+
+                self.assertNotEqual(
+                    documents[0].file.name,
+                    documents[1].file.name,
+                )
+
+                self.assertNotEqual(
+                    documents[0].doc_id,
+                    documents[1].doc_id,
+                )
+
+                saved_contents = set()
+
+                for document in documents:
+                    self.assertLessEqual(
+                        len(document.doc_id),
+                        200,
+                    )
+
+                    with document.file.open("rb") as saved_file:
+                        saved_contents.add(saved_file.read())
+
+                self.assertEqual(
+                    saved_contents,
+                    {
+                        b"%PDF-1.4\nfirst\n%%EOF",
+                        b"%PDF-1.4\nsecond\n%%EOF",
+                    },
+                )
+
+                self.assertEqual(mock_extract.call_count, 2)
+
+    @patch("heritage.views.extract_order_preview")
+    def test_upload_rejects_large_file(self, mock_extract):
+        upload = SimpleUploadedFile(
+            "large.pdf",
+            b"x" * (25 * 1024 * 1024 + 1),
+            content_type="application/pdf",
+        )
+
+        response = self.client.post(
+            reverse("document_list"),
+            {"file": upload},
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        self.assertContains(
+            response,
+            "Размер файла не должен превышать 25 МБ.",
+        )
+
+        self.assertFalse(
+            Document.objects.filter(
+                filename="large.pdf"
+            ).exists()
+        )
+
+        mock_extract.assert_not_called()
+
+    def test_document_list_save_statuses(self):
+        unsaved = Document.objects.create(
+            doc_id="unsaved-status",
+            filename="unsaved.pdf",
+            status=DocumentStatus.INDEXED,
+        )
+
+        response = self.client.get(
+            reverse("document_list")
+        )
+
+        self.assertContains(
+            response,
+            'class="badge document-uploaded"',
+            count=1,
+        )
+
+        self.assertContains(
+            response,
+            'class="badge document-saved"',
+            count=1,
+        )
+
+        self.assertContains(response, "Загружен")
+        self.assertContains(response, "Сохранён")
+
+        Obligation.objects.create(
+            object=self.heritage_object,
+            document=unsaved,
+            requirement_type="реставрация",
+        )
+
+        response = self.client.get(
+            reverse("document_list")
+        )
+
+        self.assertNotContains(
+            response,
+            'class="badge document-uploaded"',
+        )
+
+        self.assertContains(
+            response,
+            'class="badge document-saved"',
+            count=2,
+        )
+
+    def test_upload_form_without_document_type(self):
+        response = self.client.get(
+            reverse("document_list")
+        )
+
+        self.assertNotIn(
+            "document_type",
+            response.context["form"].fields,
+        )
+
+        self.assertContains(
+            response,
+            "Загрузить документ в формате PDF",
+        )
+
+        self.assertNotContains(
+            response,
+            "Тип документа",
+        )
+
+    @patch("heritage.views.extract_order_preview")
+    def test_upload_preserved_after_extraction_error(
+        self,
+        mock_extract,
+    ):
+        mock_extract.side_effect = LLMError(
+            "Ошибка извлечения данных"
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            with override_settings(MEDIA_ROOT=folder):
+
+                upload = SimpleUploadedFile(
+                    "failed-extraction.pdf",
+                    b"%PDF-1.4\n%%EOF",
+                    content_type="application/pdf",
+                )
+
+                response = self.client.post(
+                    reverse("document_list"),
+                    {"file": upload},
+                )
+
+                self.assertEqual(response.status_code, 302)
+
+                document = Document.objects.get(
+                    filename="failed-extraction.pdf"
+                )
+
+                self.assertFalse(
+                    document.obligations.exists()
+                )
+
+                self.assertTrue(
+                    document.file.storage.exists(
+                        document.file.name
+                    )
+                )
+
+                self.assertEqual(
+                    response.url,
+                    reverse(
+                        "document_detail",
+                        args=[document.pk],
+                    ),
+                )
+
+                mock_extract.assert_called_once()
 
 class ChatViewTests(BaseViewTest):
     @patch("heritage.views.answer_question")

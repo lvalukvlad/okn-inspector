@@ -11,11 +11,16 @@
         <h1>{{ document.filename|default:document.doc_id }}</h1>
         <p class="muted mono">{{ document.doc_id }}</p>
     </div>
-
     <div class="head-actions">
-        <span class="badge {{ document.status }}">
-            {{ document.get_status_display }}
-        </span>
+            {% if is_saved %}
+                <span class="badge document-saved">
+                    Сохранён
+                </span>
+            {% else %}
+                <span class="badge document-uploaded">
+                    Загружен
+                </span>
+            {% endif %}
     </div>
 </div>
 
