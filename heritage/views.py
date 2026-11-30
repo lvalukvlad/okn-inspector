@@ -933,6 +933,9 @@ def obligation_detail(request, pk):
         {
             "obligation": obligation,
             "form": form,
+            "extracted_obligations": (
+                obligation.document.metadata or {}
+            ).get("extracted_obligations", []),
             "reminders": reminders,
             "visits": obligation.visits.all(),
             "visit_form": ControlVisitForm(initial={"visited_on": timezone.localdate()}),
