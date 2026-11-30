@@ -7,8 +7,7 @@
 <div class="page-head">
     <div>
         <h1>Сводки по обязательствам</h1>
-        <p>Детерминированная Markdown-сводка из PostgreSQL. Следующий этап — LLM-обогащение и периодическая выгрузка.</p>
-    </div>
+        <p>Формирование сводки по охранным обязательствам на основе данных реестра.</p>    </div>
     <div class="head-actions">
         <span class="badge outline">{% include "includes/icon.html" with name="summaries" %} {{ counts.total }} обязательств</span>
     </div>
@@ -17,13 +16,13 @@
 <div class="stats">
     <div class="stat-card is-ok">
         <span class="stat-icon">{% include "includes/icon.html" with name="check" %}</span>
-        <div class="stat-num">{{ counts.confirmed }}</div>
-        <div class="stat-label">подтверждено</div>
+        <div class="stat-num">{{ counts.completed }}</div>
+        <div class="stat-label">выполнено</div>
     </div>
     <div class="stat-card is-warn">
         <span class="stat-icon">{% include "includes/icon.html" with name="clock" %}</span>
-        <div class="stat-num">{{ counts.draft }}</div>
-        <div class="stat-label">черновиков</div>
+        <div class="stat-num">{{ counts.in_progress }}</div>
+        <div class="stat-label">невыполнено</div>
     </div>
     <div class="stat-card">
         <span class="stat-icon">{% include "includes/icon.html" with name="obligations" %}</span>
@@ -44,11 +43,11 @@
             {% csrf_token %}
             <label class="field">
                 <span>Состав сводки</span>
-                <select name="status">
-                    <option value="confirmed">Только подтверждённые</option>
-                    <option value="draft">Только черновики</option>
-                    <option value="all">Все обязательства</option>
-                </select>
+                    <select name="status">
+                        <option value="in_progress">Только невыполненные</option>
+                        <option value="completed">Только выполненные</option>
+                        <option value="all">Все обязательства</option>
+                    </select>
             </label>
             <button class="button button-primary button-wide" type="submit">
                 {% include "includes/icon.html" with name="summaries" %}Сформировать Markdown

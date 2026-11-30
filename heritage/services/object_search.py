@@ -35,7 +35,13 @@ def build_index(embedder, path: Path | None = None) -> int:
 
     from heritage.models import HeritageObject
 
-    rows = list(HeritageObject.objects.order_by("pk").values_list("pk", "name", "address"))
+    rows = list(
+        HeritageObject.objects.filter(
+            obligations__isnull=False
+        ).distinct().order_by("pk").values_list(
+            "pk", "name", "address"
+        )
+    )
     target = path or cache_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     if not rows:

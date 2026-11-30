@@ -63,6 +63,16 @@
             {{ order_form.kind }}
         </label>
 
+        <label class="field">
+            <span>Состояние объекта</span>
+            {{ order_form.condition_level }}
+        </label>
+
+        <label class="field">
+            <span>Описание состояния объекта</span>
+            {{ order_form.condition_details }}
+        </label>
+
         <label class="field full">
             <span>Дата приказа</span>
             {{ order_form.issued_date }}
@@ -115,12 +125,14 @@
             </button>
             {% endif %}
 
+            {% if not is_saved %}
             <button class="button"
                     type="submit"
                     form="extraction-form"
                     id="retry-extraction">
                 Повторить извлечение данных
             </button>
+            {% endif %}
 
         </div>
 
@@ -134,14 +146,20 @@
             {% endfor %}
         </div>
         {% endif %}
-
-        
-
         {% if read_error %}
         <div class="document-notice error full" role="alert">
             Не удалось прочитать документ.
             Повторите попытку извлечения данных
             или заполните сведения вручную.
+        </div>
+        {% endif %}
+
+        {% if revocation and not revoked_orders %}
+        <div class="document-notice warning full" role="alert">
+            В тексте документа обнаружена фраза
+            «признать утратившим силу».
+            Проверьте, какой приказ утратил силу.
+            Дату и основание укажите на карточке обязательства.
         </div>
         {% endif %}
 
@@ -273,9 +291,15 @@
                         {% endif %}
 
                         <td style="text-align: center;">
-                            <span class="badge draft">
-                                Требует проверки
-                            </span>
+                            {% if is_saved %}
+                                <span class="badge confirmed">
+                                    Приказ сохранён
+                                </span>
+                            {% else %}
+                                <span class="badge draft">
+                                    Требует проверки
+                                </span>
+                            {% endif %}
                         </td>
                     </tr>
                     {% endfor %}
@@ -293,8 +317,8 @@
                         </td>
                         <td>—</td>
                         <td>
-                            <span class="badge {{ item.status }}">
-                                {{ item.get_status_display }}
+                            <span class="badge {{ item.execution_status }}">
+                                {{ item.execution_status_label }}
                             </span>
                         </td>
                     </tr>

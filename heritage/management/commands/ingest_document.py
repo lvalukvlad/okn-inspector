@@ -63,7 +63,6 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Готово: {result.chunks} чанков, "
-                f"{result.obligations} обязательств draft"
+                f"Готово: {result.chunks} чанков."
             )
         )

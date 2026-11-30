@@ -19,17 +19,12 @@ class DocumentStatus(models.TextChoices):
 
 
 class ObligationStatus(models.TextChoices):
-    DRAFT = "draft", "Черновик"
-    CONFIRMED = "confirmed", "Подтверждено"
-    EDITED = "edited", "Исправлено"
+    IN_PROGRESS = "in_progress", "В процессе"
     COMPLETED = "completed", "Выполнено"
-    REJECTED = "rejected", "Отклонено"
 
 
 ACTIVE_OBLIGATION_STATUSES = (
-    ObligationStatus.DRAFT,
-    ObligationStatus.CONFIRMED,
-    ObligationStatus.EDITED,
+    ObligationStatus.IN_PROGRESS,
 )
 
 NO_NEED_TEXT = "Отсутствует необходимость"
@@ -39,7 +34,6 @@ WORKING_ORDERS_FROM = date(2021, 1, 1)
 class LegalStatus(models.TextChoices):
     ACTIVE = "active", "Действует"
     EXPIRED = "expired", "Неактуален, срок истёк"
-    SUPERSEDED = "superseded", "Неактуален, заменён"
     VOIDED = "voided", "Утратил силу"
 
 
@@ -78,14 +72,6 @@ class ConditionLevel(models.TextChoices):
     EMERGENCY = "emergency", "Аварийное"
     RUINED = "ruined", "Руинированное"
     UNKNOWN = "unknown", "Не определено"
-
-
-class Forecast(models.TextChoices):
-    FAVORABLE = "favorable", "Благоприятный"
-    NEUTRAL = "neutral", "Умеренный"
-    UNFAVORABLE = "unfavorable", "Неблагоприятный"
-    CRITICAL = "critical", "Критический"
-    UNKNOWN = "unknown", "Нет данных"
 
 
 class SubscriptionFrequency(models.TextChoices):
@@ -276,7 +262,7 @@ class Obligation(UUIDModel, TimestampedModel):
     status = models.CharField(
         max_length=32,
         choices=ObligationStatus.choices,
-        default=ObligationStatus.DRAFT,
+        default=ObligationStatus.IN_PROGRESS,
         db_index=True,
     )
     completed_at = models.DateTimeField(null=True, blank=True)
@@ -296,15 +282,6 @@ class Obligation(UUIDModel, TimestampedModel):
         verbose_name="Состояние",
     )
     condition_details = models.TextField(blank=True, verbose_name="Детали состояния")
-    forecast = models.CharField(
-        max_length=32,
-        choices=Forecast.choices,
-        default=Forecast.UNKNOWN,
-        db_index=True,
-        verbose_name="Прогноз",
-    )
-    forecast_reason = models.TextField(blank=True, verbose_name="Обоснование прогноза")
-    forecast_updated_at = models.DateTimeField(null=True, blank=True)
     confidence = models.DecimalField(
         max_digits=3,
         decimal_places=2,
@@ -322,7 +299,6 @@ class Obligation(UUIDModel, TimestampedModel):
         indexes = [
             models.Index(fields=["deadline", "status"], name="heritage_ob_deadline_idx"),
             models.Index(fields=["status", "requirement_type"], name="heritage_ob_status_idx"),
-            models.Index(fields=["forecast", "status"], name="heritage_ob_forecast_idx"),
             models.Index(fields=["legal_status", "issued_date"], name="heritage_ob_legal_idx"),
         ]
 
@@ -341,7 +317,7 @@ class Obligation(UUIDModel, TimestampedModel):
 
     @property
     def is_closed(self) -> bool:
-        return self.status in {ObligationStatus.COMPLETED, ObligationStatus.REJECTED}
+        return self.status == ObligationStatus.COMPLETED
 
     @property
     def days_left(self) -> int | None:
@@ -351,7 +327,7 @@ class Obligation(UUIDModel, TimestampedModel):
 
     @property
     def priority_bucket(self) -> str:
-        if self.status in {ObligationStatus.COMPLETED, ObligationStatus.REJECTED}:
+        if self.status == ObligationStatus.COMPLETED:
             return "closed"
         days = self.days_left
         if days is not None and days < 0:
@@ -391,10 +367,6 @@ class Obligation(UUIDModel, TimestampedModel):
         return self.get_condition_level_display()
 
     @property
-    def forecast_label(self) -> str:
-        return self.get_forecast_display()
-
-    @property
     def deadline_label(self) -> str:
         if self.deadline:
             return f"{self.deadline:%d.%m.%Y} · {self.days_left_label}"
@@ -422,13 +394,13 @@ class Obligation(UUIDModel, TimestampedModel):
 
     @property
     def valid_until_traffic(self) -> str:
-        if self.legal_status in {LegalStatus.SUPERSEDED, LegalStatus.VOIDED}:
+        if self.legal_status == LegalStatus.VOIDED:
             return "none"
         return traffic_for(self.valid_until)
 
     @property
     def urgency(self) -> str:
-        if self.status in {ObligationStatus.COMPLETED, ObligationStatus.REJECTED}:
+        if self.status == ObligationStatus.COMPLETED:
             return "closed"
         days = self.days_left
         if days is None:
@@ -445,8 +417,6 @@ class Obligation(UUIDModel, TimestampedModel):
     def days_left_label(self) -> str:
         if self.status == ObligationStatus.COMPLETED:
             return "выполнено"
-        if self.status == ObligationStatus.REJECTED:
-            return "отклонено"
         days = self.days_left
         if days is None:
             return "без срока"
@@ -461,9 +431,6 @@ class Obligation(UUIDModel, TimestampedModel):
         if self.status == ObligationStatus.COMPLETED:
             return "completed"
 
-        if self.status == ObligationStatus.REJECTED:
-            return "rejected"
-
         if self.deadline and self.deadline < timezone.localdate():
             return "overdue"
 
@@ -475,7 +442,6 @@ class Obligation(UUIDModel, TimestampedModel):
             "completed": "Выполнено",
             "overdue": "Срок истёк",
             "in_progress": "В процессе",
-            "rejected": "Отклонено",
         }
 
         return labels[self.execution_status]
@@ -485,7 +451,6 @@ class Obligation(UUIDModel, TimestampedModel):
         labels = {
             LegalStatus.ACTIVE: "Действует",
             LegalStatus.EXPIRED: "Неактуален, срок истёк",
-            LegalStatus.SUPERSEDED: "Утратил силу",
             LegalStatus.VOIDED: "Утратил силу",
         }
 

@@ -44,7 +44,6 @@ from heritage.models import (
     traffic_for,
 )
 from heritage.services.filters import apply_obligation_filters, filter_payload
-from heritage.services.forecast import refresh_forecast
 from heritage.services.ingestion import (
     ingest_document,
     extract_order_preview,
@@ -139,6 +138,10 @@ def health(request):
         status=200 if database_ok else 503,
     )
 
+def _registered_objects():
+    return HeritageObject.objects.filter(
+        obligations__isnull=False
+    ).distinct()
 
 @login_required
 def dashboard(request):
@@ -150,7 +153,7 @@ def dashboard(request):
 
     context = {
         "documents_count": Document.objects.count(),
-        "objects_count": HeritageObject.objects.count(),
+        "objects_count": _registered_objects().count(),
         "obligations_count": obligations_count,
         "recent_documents": Document.objects.prefetch_related("obligations")[:5],
         "attention": attention,
@@ -200,13 +203,7 @@ def document_list(request):
 
     documents = (
         Document.objects.prefetch_related("obligations")
-        .annotate(
-            order_date=Max("obligations__issued_date")
-        )
-        .order_by(
-            F("order_date").desc(nulls_last=True),
-            "-uploaded_at",
-        )
+        .order_by("-uploaded_at")
     )
 
     return render(
@@ -239,6 +236,8 @@ def _order_initial(document: Document) -> dict:
         "address": heritage_object.address,
         "category": heritage_object.category,
         "kind": heritage_object.kind,
+        "condition_level": obligation.condition_level,
+        "condition_details": obligation.condition_details,
         "issued_date": obligation.issued_date,
         "project_works_raw": obligation.project_works_raw,
         "project_works_date": obligation.project_works_date,
@@ -248,9 +247,12 @@ def _order_initial(document: Document) -> dict:
 
 
 def _order_match_from_data(data: dict):
+    from heritage.services.orders import parse_date
+
     return match_order(
         data.get("registration_number") or "",
         data.get("order_number") or "",
+        parse_date(data.get("issued_date")),
     )
 
 
@@ -387,7 +389,6 @@ def document_detail(request, pk):
                     )
 
                 else:
-                    refresh_forecast(obligation)
                     sync_staff_notices()
 
                     messages.success(
@@ -399,7 +400,6 @@ def document_detail(request, pk):
                         "obligation_detail",
                         pk=obligation.pk,
                     )
-
             else:
                 order_match = _order_match_from_data(
                     request.POST
@@ -485,14 +485,14 @@ def document_detail(request, pk):
     )
 
     revocation, read_error = _document_text_note(document)
-
+    is_saved = document.obligations.exists()
     return render(
         request,
         "heritage/document_detail.html",
         {
             "document": document,
             "obligations": obligations,
-
+            "is_saved": is_saved,
             "extracted_obligations": (
                 document.metadata or {}
             ).get("extracted_obligations", []),
@@ -545,7 +545,7 @@ def object_list(request):
         sort = ""
     direction = "desc" if request.GET.get("dir") == "desc" else "asc"
 
-    objects = annotate_object_priority(HeritageObject.objects.all())
+    objects = annotate_object_priority(_registered_objects())
     if region:
         objects = objects.filter(region=region)
     if object_type:
@@ -609,19 +609,19 @@ def object_list(request):
             "obligations": "" if obligations_count is None else str(obligations_count),
             "sort": sort,
             "direction": direction if sort else "",
-            "regions": HeritageObject.objects.exclude(region="")
+            "regions": _registered_objects().exclude(region="")
             .values_list("region", flat=True)
             .distinct()
             .order_by("region"),
-            "object_types": HeritageObject.objects.exclude(object_type="")
+            "object_types": _registered_objects().exclude(object_type="")
             .values_list("object_type", flat=True)
             .distinct()
             .order_by("object_type"),
-            "categories": HeritageObject.objects.exclude(category="")
+            "categories": _registered_objects().exclude(category="")
             .values_list("category", flat=True)
             .distinct()
             .order_by("category"),
-            "kinds": HeritageObject.objects.exclude(kind="")
+            "kinds": _registered_objects().exclude(kind="")
             .values_list("kind", flat=True)
             .distinct()
             .order_by("kind"),
@@ -631,7 +631,7 @@ def object_list(request):
 
 @login_required
 def object_detail(request, pk):
-    heritage_object = get_object_or_404(HeritageObject, pk=pk)
+    heritage_object = get_object_or_404(_registered_objects(), pk=pk)
     related = heritage_object.obligations.select_related("document")
     current = order_obligations(related.filter(legal_status=LegalStatus.ACTIVE))
     history = related.exclude(legal_status=LegalStatus.ACTIVE).order_by(
@@ -652,7 +652,10 @@ def object_detail(request, pk):
 def obligation_list(request):
     today = timezone.localdate()
     form = ObligationFilterForm(request.GET or None)
-    data = form.cleaned_data if form.is_valid() else {"show": "active", "sort": "priority"}
+    data = form.cleaned_data if form.is_valid() else {
+        "legal": "active",
+        "sort": "priority",
+    }
     obligations = _filtered_obligations(data)
     paginator = Paginator(obligations, 50)
     page = paginator.get_page(request.GET.get("page"))
@@ -700,9 +703,6 @@ def _save_obligation_card(obligation: Obligation, form: ObligationEditForm) -> O
     obligation.project_works_date = project_date
     obligation.production_works_raw = production_raw
     obligation.production_works_date = production_date
-    obligation.status = ObligationStatus.EDITED
-    obligation.completed_at = None
-    obligation.completed_by = None
     apply_legal_status(obligation)
     sync_deadline_from_works(obligation)
     obligation.save()
@@ -718,17 +718,6 @@ def obligation_detail(request, pk):
 
     if request.method == "POST":
         action = request.POST.get("action")
-        if action == "confirm":
-            obligation.status = ObligationStatus.CONFIRMED
-            obligation.completed_at = None
-            obligation.completed_by = None
-            obligation.save(
-                update_fields=["status", "completed_at", "completed_by", "updated_at"]
-            )
-            refresh_forecast(obligation)
-            sync_staff_notices()
-            messages.success(request, "Обязательство подтверждено.")
-            return redirect("obligation_detail", pk=obligation.pk)
         if action == "complete":
             obligation.status = ObligationStatus.COMPLETED
             obligation.completed_at = timezone.now()
@@ -736,31 +725,18 @@ def obligation_detail(request, pk):
             obligation.save(
                 update_fields=["status", "completed_at", "completed_by", "updated_at"]
             )
-            refresh_forecast(obligation)
             sync_staff_notices()
             messages.success(request, "Обязательство отмечено выполненным.")
             return redirect("obligation_detail", pk=obligation.pk)
         if action == "reopen":
-            obligation.status = ObligationStatus.CONFIRMED
+            obligation.status = ObligationStatus.IN_PROGRESS
             obligation.completed_at = None
             obligation.completed_by = None
             obligation.save(
                 update_fields=["status", "completed_at", "completed_by", "updated_at"]
             )
-            refresh_forecast(obligation)
             sync_staff_notices()
             messages.info(request, "Обязательство возвращено в работу.")
-            return redirect("obligation_detail", pk=obligation.pk)
-        if action == "reject":
-            obligation.status = ObligationStatus.REJECTED
-            obligation.completed_at = None
-            obligation.completed_by = None
-            obligation.save(
-                update_fields=["status", "completed_at", "completed_by", "updated_at"]
-            )
-            refresh_forecast(obligation)
-            sync_staff_notices()
-            messages.warning(request, "Обязательство отклонено.")
             return redirect("obligation_detail", pk=obligation.pk)
         if action == "save":
             form = ObligationEditForm(request.POST, instance=obligation)
@@ -773,7 +749,6 @@ def obligation_detail(request, pk):
                         "Загрузите новый файл и выберите «Сохранить как новый».",
                     )
                 else:
-                    refresh_forecast(saved)
                     sync_staff_notices()
                     messages.success(request, "Изменения сохранены.")
                     return redirect("obligation_detail", pk=saved.pk)
@@ -816,9 +791,40 @@ def obligation_detail(request, pk):
             messages.error(request, "Укажите дату и основание утраты силы.")
         if action == "restore":
             if obligation.legal_status == LegalStatus.VOIDED:
-                restore_obligation(obligation)
-                sync_staff_notices()
-                messages.success(request, "Приказ снова в текущем контроле.")
+                newer_exists = (
+                    obligation.object.obligations
+                    .exclude(pk=obligation.pk)
+                    .filter(
+                        legal_status=LegalStatus.ACTIVE,
+                        issued_date__gt=obligation.issued_date,
+                    )
+                    .exists()
+                    if obligation.issued_date
+                    else False
+                )
+
+                if newer_exists:
+                    messages.error(
+                        request,
+                        "Невозможно восстановить приказ: "
+                        "существует более новый действующий приказ."
+                    )
+                else:
+                    restore_obligation(obligation)
+                    sync_staff_notices()
+
+                    if obligation.legal_status == LegalStatus.ACTIVE:
+                        messages.success(
+                            request,
+                            "Приказ снова в текущем контроле."
+                        )
+                    else:
+                        messages.info(
+                            request,
+                            "Отметка об утрате силы снята, "
+                            "но срок действия приказа истёк."
+                        )
+
             return redirect("obligation_detail", pk=obligation.pk)
         if action == "remind":
             subscription = (
@@ -916,12 +922,12 @@ def map_view(request):
     today = timezone.localdate()
     form = MapFilterForm(request.GET or None)
     data = form.cleaned_data if form.is_valid() else {}
-    objects = HeritageObject.objects.all()
+    objects = _registered_objects()
     if data.get("region"):
         objects = objects.filter(region=data["region"])
     if data.get("object_type"):
         objects = objects.filter(object_type=data["object_type"])
-    zone = data.get("forecast") or ""
+    zone = data.get("priority") or ""
     current_orders = Q(
         obligations__status__in=ACTIVE_OBLIGATION_STATUSES,
         obligations__legal_status=LegalStatus.ACTIVE,
@@ -988,11 +994,11 @@ def map_view(request):
             "form": form,
             "rows": rows,
             "points": points,
-            "regions": HeritageObject.objects.exclude(region="")
+            "regions": _registered_objects().exclude(region="")
             .values_list("region", flat=True)
             .distinct()
             .order_by("region"),
-            "object_types": HeritageObject.objects.exclude(object_type="")
+            "object_types": _registered_objects().exclude(object_type="")
             .values_list("object_type", flat=True)
             .distinct()
             .order_by("object_type"),
@@ -1093,7 +1099,7 @@ def subscription_view(request):
 @login_required
 def summary_list(request):
     if request.method == "POST":
-        status = request.POST.get("status") or ObligationStatus.CONFIRMED
+        status = request.POST.get("status") or ObligationStatus.IN_PROGRESS
         if status == "all":
             status = None
         generate_summary(status=status, user=request.user)
@@ -1102,9 +1108,11 @@ def summary_list(request):
 
     summaries = Summary.objects.select_related("created_by")[:50]
     counts = {
-        "draft": Obligation.objects.filter(status=ObligationStatus.DRAFT).count(),
-        "confirmed": Obligation.objects.filter(
-            status=ObligationStatus.CONFIRMED
+        "in_progress": Obligation.objects.filter(
+            status=ObligationStatus.IN_PROGRESS
+        ).count(),
+        "completed": Obligation.objects.filter(
+            status=ObligationStatus.COMPLETED
         ).count(),
         "total": Obligation.objects.count(),
     }

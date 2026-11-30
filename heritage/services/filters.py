@@ -7,7 +7,6 @@ from datetime import date, timedelta
 from django.db.models import Q, QuerySet
 
 from heritage.models import (
-    ACTIVE_OBLIGATION_STATUSES,
     WORKING_ORDERS_FROM,
     LegalStatus,
     Obligation,
@@ -40,7 +39,7 @@ def apply_obligation_filters(
 
     if status == "in_progress":
         queryset = queryset.filter(
-            status__in=ACTIVE_OBLIGATION_STATUSES
+            status=ObligationStatus.IN_PROGRESS
         ).filter(
             Q(deadline__gte=today) |
             Q(deadline__isnull=True)
@@ -48,7 +47,7 @@ def apply_obligation_filters(
 
     elif status == "overdue":
         queryset = queryset.filter(
-            status__in=ACTIVE_OBLIGATION_STATUSES,
+            status=ObligationStatus.IN_PROGRESS,
             deadline__lt=today
         )
 
@@ -57,34 +56,39 @@ def apply_obligation_filters(
             status=ObligationStatus.COMPLETED
         )
 
-    elif status in ObligationStatus.values:
-        queryset = queryset.filter(status=status)
+    priority = data.get("priority")
 
-    else:
-        queryset = queryset.exclude(
-            status=ObligationStatus.REJECTED
+    if priority in {"overdue", "critical", "warning", "planned", "none"}:
+        queryset = queryset.filter(
+            status=ObligationStatus.IN_PROGRESS,
+            legal_status=LegalStatus.ACTIVE,
         )
 
-    priority = data.get("priority")
     if priority == "overdue":
         queryset = queryset.filter(deadline__lt=today)
+
     elif priority == "critical":
         queryset = queryset.filter(
             deadline__gte=today,
             deadline__lte=today + timedelta(days=20),
         )
+
     elif priority == "warning":
         queryset = queryset.filter(
             deadline__gt=today + timedelta(days=20),
             deadline__lte=today + timedelta(days=30),
         )
+
+    elif priority == "planned":
+        queryset = queryset.filter(
+            deadline__gt=today + timedelta(days=30)
+        )
+
     elif priority == "none":
         queryset = queryset.filter(deadline__isnull=True)
 
     if data.get("condition"):
         queryset = queryset.filter(condition_level=data["condition"])
-    if data.get("forecast"):
-        queryset = queryset.filter(forecast=data["forecast"])
     if data.get("region"):
         queryset = queryset.filter(object__region=data["region"])
     if data.get("kind"):
@@ -110,17 +114,13 @@ def apply_obligation_filters(
 
     elif legal == "voided":
         queryset = queryset.filter(
-            legal_status__in=[
-                LegalStatus.SUPERSEDED,
-                LegalStatus.VOIDED,
-            ]
+            legal_status=LegalStatus.VOIDED
         )
 
     elif legal == "inactive":
         queryset = queryset.filter(
             legal_status__in=[
                 LegalStatus.EXPIRED,
-                LegalStatus.SUPERSEDED,
                 LegalStatus.VOIDED,
             ]
         )

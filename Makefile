@@ -1,4 +1,4 @@
-.PHONY: install test test-core test-django check check-llm extract index ask eval pg-start pg-stop migrate makemigrations db-init ingest superuser refresh-forecasts run
+.PHONY: install test test-core test-django check check-llm extract index ask eval pg-start pg-stop migrate makemigrations db-init ingest superuser run
 
 install:
 	pip install -e ".[dev,rag]"
@@ -49,9 +49,6 @@ superuser:
 
 ingest:
 	python3 manage.py ingest_document examples/sample_obligation.txt
-
-refresh-forecasts:
-	python3 manage.py refresh_forecasts
 
 run:
 	python3 manage.py runserver

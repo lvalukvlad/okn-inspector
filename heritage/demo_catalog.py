@@ -24,7 +24,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "консервация стен и башен",
         "days": -40,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -39,7 +39,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "реставрация фасадов и кровли",
         "days": 120,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -54,7 +54,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "ремонт кровли",
         "days": 5,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -69,7 +69,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "консервация кладки",
         "days": 0,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -84,7 +84,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "разработка проекта реставрации",
         "days": 45,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.DRAFT,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -99,7 +99,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "реставрация фресок",
         "days": 7,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -114,7 +114,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "ремонт фасада",
         "days": 18,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Собственник не указан",
     },
     {
@@ -129,7 +129,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "консервация фресковой живописи",
         "days": -12,
         "condition": ConditionLevel.EMERGENCY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -144,7 +144,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "поддержание температурно-влажностного режима",
         "days": 30,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -159,7 +159,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "ремонт кровли",
         "days": 9,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.EDITED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -174,7 +174,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "обеспечение доступа и консервация",
         "days": 200,
         "condition": ConditionLevel.GOOD,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -189,7 +189,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "реставрация фасада",
         "days": 60,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Приход",
     },
     {
@@ -204,7 +204,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "ремонт кровли",
         "days": 3,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -220,7 +220,7 @@ DEMO_OBJECTS: list[dict] = [
         "days": None,
         "deadline_raw": "в течение 3 лет",
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.DRAFT,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -235,7 +235,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "реставрация фасада",
         "days": 14,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -250,7 +250,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "ремонт инженерных сетей",
         "days": 80,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородская епархия",
     },
     {
@@ -265,7 +265,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "консервация",
         "days": 25,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -280,7 +280,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "ремонт кровли",
         "days": -5,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Собственник не указан",
     },
     {
@@ -295,7 +295,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "реставрация ансамбля",
         "days": 160,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородская епархия",
     },
     {
@@ -310,7 +310,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "реставрация фресок",
         "days": 6,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородская епархия",
     },
     {
@@ -325,7 +325,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "приспособление и ремонт",
         "days": 100,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский университет",
     },
     {
@@ -340,7 +340,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "ремонт кровли",
         "days": 40,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский университет",
     },
     {
@@ -355,7 +355,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "консервация",
         "days": 75,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.DRAFT,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородская епархия",
     },
     {
@@ -370,7 +370,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "реставрация собора",
         "days": -20,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородская епархия",
     },
     {
@@ -385,7 +385,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "ремонт трапезной",
         "days": 28,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородская епархия",
     },
     {
@@ -400,7 +400,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "консервация",
         "days": 15,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Приход",
     },
     {
@@ -415,7 +415,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "консервация деревянных построек",
         "days": 90,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородский музей-заповедник",
     },
     {
@@ -431,7 +431,7 @@ DEMO_OBJECTS: list[dict] = [
         "days": None,
         "deadline_raw": "при необходимости",
         "condition": ConditionLevel.RUINED,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Собственник не указан",
     },
     {
@@ -446,7 +446,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "противоаварийные работы",
         "days": 4,
         "condition": ConditionLevel.EMERGENCY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Собственник не указан",
     },
     {
@@ -461,7 +461,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "реставрация собора",
         "days": 55,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородская епархия",
     },
     {
@@ -476,7 +476,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "ремонт фасада",
         "days": -8,
         "condition": ConditionLevel.UNSATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Приход",
     },
     {
@@ -506,7 +506,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "ремонт гидроизоляции",
         "days": 21,
         "condition": ConditionLevel.SATISFACTORY,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородская епархия",
     },
     {
@@ -521,7 +521,7 @@ DEMO_OBJECTS: list[dict] = [
         "requirement_type": "реставрация иконостаса",
         "days": 240,
         "condition": ConditionLevel.GOOD,
-        "status": ObligationStatus.CONFIRMED,
+        "status": ObligationStatus.IN_PROGRESS,
         "responsible": "Новгородская епархия",
     },
 ]

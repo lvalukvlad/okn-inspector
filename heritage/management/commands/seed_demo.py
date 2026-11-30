@@ -11,7 +11,6 @@ from django.utils import timezone
 
 from heritage.demo_catalog import AUTHORITY, DEMO_OBJECTS
 from heritage.models import Document, DocumentStatus, HeritageObject, Obligation, ObligationStatus
-from heritage.services.forecast import refresh_forecast
 
 DEMO_DOC_ID = "demo-novgorod"
 
@@ -82,7 +81,6 @@ class Command(BaseCommand):
                         "completed_by": None,
                     },
                 )
-                refresh_forecast(obligation)
 
         self.stdout.write(
             self.style.SUCCESS(
