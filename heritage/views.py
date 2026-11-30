@@ -12,12 +12,11 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import connection
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from heritage.services.revocation import find_revoked_orders
 
 from heritage.forms import (
     ControlVisitForm,
@@ -27,6 +26,13 @@ from heritage.forms import (
     ObligationFilterForm,
     OrderSaveForm,
     VoidOrderForm,
+)
+from heritage.login_guard import (
+    LOCK_MESSAGE,
+    client_ip,
+    lock_active,
+    note_failure,
+    note_success,
 )
 from heritage.models import (
     ACTIVE_OBLIGATION_STATUSES,
@@ -40,7 +46,6 @@ from heritage.models import (
     StaffNotice,
     Summary,
     VisitResult,
-    traffic_for,
 )
 from heritage.services.filters import apply_obligation_filters, filter_payload
 from heritage.services.ingestion import (
@@ -61,13 +66,17 @@ from heritage.services.orders import (
     sync_deadline_from_works,
     void_obligation,
 )
+from heritage.services.places import filter_by_place, place_choices
 from heritage.services.priority import (
+    OBLIGATION_SORTS,
+    _directed,
     active_obligations,
     annotate_object_priority,
     attention_obligations,
     order_obligations,
 )
 from heritage.services.rag import answer_question
+from heritage.services.revocation import find_revoked_orders
 from heritage.services.summaries import generate_summary
 from okn_core.errors import DocumentReadError, LLMError
 
@@ -142,13 +151,19 @@ def login_view(request):
     password = (getattr(settings, "INSPECTOR_PASSWORD", "") or "").strip()
     if not password or request.session.get("okn_inspector"):
         return redirect("dashboard")
+    ip = client_ip(request)
     error = ""
-    if request.method == "POST":
+    if lock_active(ip):
+        error = LOCK_MESSAGE
+    elif request.method == "POST":
         given = request.POST.get("password") or ""
         if hmac.compare_digest(given, password):
+            note_success(ip)
             request.session["okn_inspector"] = True
+            request.session.cycle_key()
             return redirect("dashboard")
-        error = "Неверный пароль."
+        note_failure(ip)
+        error = LOCK_MESSAGE if lock_active(ip) else "Неверный пароль."
     return render(request, "heritage/login.html", {"error": error})
 
 
@@ -242,10 +257,22 @@ def document_list(request):
             pk=document.pk,
         )
 
-    documents = (
-        Document.objects.prefetch_related("obligations")
-        .order_by("-uploaded_at")
+    documents = Document.objects.prefetch_related("obligations").annotate(
+        order_number=Subquery(
+            Obligation.objects.filter(document=OuterRef("pk"))
+            .order_by("-issued_date", "-created_at")
+            .values("order_number")[:1]
+        )
     )
+    sort, direction = _sort_request(request, {"name", "uploaded", "order"})
+    if sort == "name":
+        documents = documents.order_by(_directed("filename", direction, text=True))
+    elif sort == "uploaded":
+        documents = documents.order_by(_directed("uploaded_at", direction))
+    elif sort == "order":
+        documents = documents.order_by(_directed("order_number", direction, numeric=True))
+    else:
+        documents = documents.order_by("-uploaded_at")
     paginator = Paginator(documents, 50)
     page = paginator.get_page(request.GET.get("page"))
 
@@ -257,6 +284,8 @@ def document_list(request):
             "documents": page.object_list,
             "documents_count": paginator.count,
             "form": form,
+            "sort": sort,
+            "direction": direction if sort else "",
         },
     )
 
@@ -631,7 +660,35 @@ _OBJECT_SORTS = {
     "region": "region",
     "type": "object_type",
     "obligations": "obligation_count",
+    "order": "current_order_number",
 }
+
+
+def _sort_request(request, allowed: set[str]) -> tuple[str, str]:
+    sort = (request.GET.get("sort") or "").strip()
+    if sort not in allowed:
+        sort = ""
+    direction = "desc" if request.GET.get("dir") == "desc" else "asc"
+    return sort, direction
+
+
+def _catalog_choices() -> dict:
+    objects = _registered_objects()
+    return {
+        "regions": place_choices(objects),
+        "object_types": objects.exclude(object_type="")
+        .values_list("object_type", flat=True)
+        .distinct()
+        .order_by("object_type"),
+        "kinds": objects.exclude(kind="")
+        .values_list("kind", flat=True)
+        .distinct()
+        .order_by("kind"),
+        "categories": objects.exclude(category="")
+        .values_list("category", flat=True)
+        .distinct()
+        .order_by("category"),
+    }
 _OBJECT_PRIORITIES = {
     "overdue": "Просрочено",
     "critical": "Критично",
@@ -658,14 +715,21 @@ def object_list(request):
         deadline_raw = ""
     obligations_raw = request.GET.get("obligations", "").strip()
     obligations_count = int(obligations_raw) if obligations_raw.isdigit() else None
-    sort = request.GET.get("sort", "").strip()
-    if sort not in _OBJECT_SORTS:
-        sort = ""
-    direction = "desc" if request.GET.get("dir") == "desc" else "asc"
+    sort, direction = _sort_request(request, set(_OBJECT_SORTS))
 
-    objects = annotate_object_priority(_registered_objects())
+    objects = annotate_object_priority(_registered_objects()).annotate(
+        current_order_number=Subquery(
+            Obligation.objects.filter(
+                object=OuterRef("pk"),
+                legal_status=LegalStatus.ACTIVE,
+                status__in=ACTIVE_OBLIGATION_STATUSES,
+            )
+            .order_by("-issued_date", "-created_at")
+            .values("order_number")[:1]
+        )
+    )
     if region:
-        objects = objects.filter(region=region)
+        objects = filter_by_place(objects, region)
     if object_type:
         objects = objects.filter(object_type=object_type)
     if category:
@@ -702,12 +766,27 @@ def object_list(request):
     elif q:
         objects = objects.filter(text_query)
     if not semantic:
-        if sort:
-            field = _OBJECT_SORTS[sort]
-            if direction == "desc":
-                field = f"-{field}"
-            objects = objects.order_by(field, "name")
         objects = objects.prefetch_related("obligations")
+        if sort == "region":
+            objects = sorted(
+                objects,
+                key=lambda item: (
+                    (item.shown_place or "").casefold(),
+                    item.name.casefold(),
+                ),
+                reverse=direction == "desc",
+            )
+        elif sort:
+            field = _OBJECT_SORTS[sort]
+            objects = objects.order_by(
+                _directed(
+                    field,
+                    direction,
+                    text=field in {"name", "region", "object_type"},
+                    numeric=field == "current_order_number",
+                ),
+                "name",
+            )
     paginator = Paginator(objects, 50)
     page = paginator.get_page(request.GET.get("page"))
     return render(
@@ -727,23 +806,8 @@ def object_list(request):
             "obligations": "" if obligations_count is None else str(obligations_count),
             "sort": sort,
             "direction": direction if sort else "",
-            "regions": _registered_objects().exclude(region="")
-            .values_list("region", flat=True)
-            .distinct()
-            .order_by("region"),
-            "object_types": _registered_objects().exclude(object_type="")
-            .values_list("object_type", flat=True)
-            .distinct()
-            .order_by("object_type"),
-            "categories": _registered_objects().exclude(category="")
-            .values_list("category", flat=True)
-            .distinct()
-            .order_by("category"),
             "level_label": level_label(category),
-            "kinds": _registered_objects().exclude(kind="")
-            .values_list("kind", flat=True)
-            .distinct()
-            .order_by("kind"),
+            **_catalog_choices(),
         },
     )
 
@@ -773,9 +837,17 @@ def obligation_list(request):
         "legal": "active",
         "sort": "priority",
     }
+    data = dict(data)
+    sort = (data.get("sort") or "").strip()
+    if sort not in OBLIGATION_SORTS:
+        sort = "priority"
+    data["sort"] = sort
+    if request.GET.get("dir") in {"asc", "desc"}:
+        data["dir"] = request.GET.get("dir")
     obligations = _filtered_obligations(data)
     paginator = Paginator(obligations, 50)
     page = paginator.get_page(request.GET.get("page"))
+    column_sort = sort if request.GET.get("sort") in OBLIGATION_SORTS else ""
     return render(
         request,
         "heritage/obligation_list.html",
@@ -784,6 +856,9 @@ def obligation_list(request):
             "form": form,
             "total": obligations.count(),
             "today": today,
+            "sort": column_sort,
+            "direction": data.get("dir") or "",
+            **_catalog_choices(),
         },
     )
 
@@ -1034,31 +1109,21 @@ def map_view(request):
     today = timezone.localdate()
     form = MapFilterForm(request.GET or None)
     data = form.cleaned_data if form.is_valid() else {}
-    objects = _registered_objects()
+    objects = annotate_object_priority(_registered_objects())
     if data.get("region"):
-        objects = objects.filter(region=data["region"])
+        objects = filter_by_place(objects, data["region"])
     if data.get("object_type"):
         objects = objects.filter(object_type=data["object_type"])
-    zone = data.get("priority") or ""
-    current_orders = Q(
-        obligations__status__in=ACTIVE_OBLIGATION_STATUSES,
-        obligations__legal_status=LegalStatus.ACTIVE,
-    )
-    if zone == "overdue":
-        objects = objects.filter(current_orders, obligations__deadline__lt=today)
-    elif zone == "critical":
-        objects = objects.filter(
-            current_orders,
-            obligations__deadline__gte=today,
-            obligations__deadline__lte=today + timedelta(days=20),
-        )
-    elif zone == "warning":
-        objects = objects.filter(
-            current_orders,
-            obligations__deadline__gt=today + timedelta(days=20),
-            obligations__deadline__lte=today + timedelta(days=30),
-        )
-    objects = objects.distinct().prefetch_related("obligations").order_by("name")
+    rank = {
+        "overdue": 0,
+        "critical": 1,
+        "warning": 2,
+        "planned": 3,
+        "none": 4,
+    }.get(data.get("priority") or "")
+    if rank is not None:
+        objects = objects.filter(object_rank=rank)
+    objects = objects.prefetch_related("obligations").order_by("name")
     rows = []
     points = []
     zone_labels = {
@@ -1068,15 +1133,14 @@ def map_view(request):
         "ok": "Больше 30 дней",
         "none": "Без срока",
     }
+    rank_traffic = {0: "overdue", 1: "critical", 2: "warning", 3: "ok", 4: "none"}
     for item in objects:
         related = [
             ob
             for ob in item.obligations.all()
             if ob.is_active and ob.legal_status == LegalStatus.ACTIVE
         ]
-        dated = [ob.deadline for ob in related if ob.deadline]
-        nearest = min(dated) if dated else None
-        traffic = traffic_for(nearest, today)
+        traffic = rank_traffic.get(item.object_rank, "none")
         current = max(related, key=lambda ob: (ob.issued_date or date.min, ob.created_at)) if related else None
         row = {
             "object": item,
@@ -1094,11 +1158,12 @@ def map_view(request):
                     "lon": float(item.lon),
                     "traffic": traffic,
                     "url": reverse("object_detail", args=[item.pk]),
-                    "region": item.region,
+                    "region": item.shown_place,
                     "object_type": item.object_type,
                     "precision": item.place_label(),
                 }
             )
+    catalog = _catalog_choices()
     return render(
         request,
         "heritage/map.html",
@@ -1106,14 +1171,9 @@ def map_view(request):
             "form": form,
             "rows": rows,
             "points": points,
-            "regions": _registered_objects().exclude(region="")
-            .values_list("region", flat=True)
-            .distinct()
-            .order_by("region"),
-            "object_types": _registered_objects().exclude(object_type="")
-            .values_list("object_type", flat=True)
-            .distinct()
-            .order_by("object_type"),
+            "regions": catalog["regions"],
+            "object_types": catalog["object_types"],
+            "today": today,
         },
     )
 
@@ -1224,7 +1284,6 @@ def archive_list(request):
     orders = (
         Obligation.objects.exclude(legal_status=LegalStatus.ACTIVE)
         .select_related("object", "document")
-        .order_by("-voided_on", "-issued_date", "object__name")
     )
     if q:
         orders = orders.filter(
@@ -1233,12 +1292,30 @@ def archive_list(request):
             | Q(order_number__icontains=q)
             | Q(void_reason__icontains=q)
         )
+    sort, direction = _sort_request(request, {"object", "order", "date"})
+    if sort == "object":
+        orders = orders.order_by(_directed("object__name", direction, text=True))
+    elif sort == "order":
+        orders = orders.order_by(_directed("order_number", direction, numeric=True))
+    elif sort == "date":
+        orders = orders.order_by(
+            _directed("voided_on", direction),
+            _directed("issued_date", direction),
+        )
+    else:
+        orders = orders.order_by("-voided_on", "-issued_date", "object__name")
     paginator = Paginator(orders, 50)
     page = paginator.get_page(request.GET.get("page"))
     return render(
         request,
         "heritage/archive_list.html",
-        {"page": page, "q": q, "total": orders.count()},
+        {
+            "page": page,
+            "q": q,
+            "total": orders.count(),
+            "sort": sort,
+            "direction": direction if sort else "",
+        },
     )
 
 
@@ -1247,8 +1324,23 @@ def notice_list(request):
     notices = StaffNotice.objects.filter(active=True).select_related(
         "obligation", "obligation__object"
     )
+    sort, direction = _sort_request(request, {"object", "kind", "deadline"})
+    if sort == "object":
+        notices = notices.order_by(
+            _directed("obligation__object__name", direction, text=True)
+        )
+    elif sort == "kind":
+        notices = notices.order_by(_directed("kind", direction, text=True))
+    elif sort == "deadline":
+        notices = notices.order_by(_directed("obligation__deadline", direction))
+    paginator = Paginator(notices, 50)
+    page = paginator.get_page(request.GET.get("page"))
     return render(
         request,
         "heritage/notice_list.html",
-        {"notices": notices},
+        {
+            "page": page,
+            "sort": sort,
+            "direction": direction if sort else "",
+        },
     )

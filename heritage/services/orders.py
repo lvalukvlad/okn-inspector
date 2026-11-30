@@ -31,8 +31,19 @@ ORDER_YEARS = 5
 
 _SPACE_RE = re.compile(r"\s+")
 _NAME_RE = re.compile(r"«([^»]+)»")
-_ADDRESS_RE = re.compile(
-    r"по адресу(?:\s*\([^)]*\))?\s*:\s*(.+)$",
+_ADDRESS_MARK_RE = re.compile(
+    r"по адресу(?:\s*\([^)]*\))?\s*:\s*",
+    re.IGNORECASE,
+)
+_ADDRESS_CUT_RE = re.compile(
+    r"(?:Приказ\s+от|входящ\w*|включ\w*\s+в|"
+    r"в\s+единый\s+государственн\w*|единый\s+государственн\w*|"
+    r"об\s+утверждении\s+границ)",
+    re.IGNORECASE,
+)
+_ADDRESS_STUB_RE = re.compile(
+    r"^(?:н|но|нов|новг|новго|новгор|новгород(?:ск\w*)?|"
+    r"новгородская(?:\s+облас\w*)?)$",
     re.IGNORECASE,
 )
 _CATEGORY_RE = re.compile(
@@ -266,10 +277,40 @@ def type_from_name(name: str) -> str:
     return _TYPE_WORDS.get(word, "")
 
 
+def clean_address(raw: str) -> str:
+    """Оставить место, улицу и дом. Текст приказа и хвост реестра убрать."""
+
+    text = _SPACE_RE.sub(" ", (raw or "").strip())
+    marks = list(_ADDRESS_MARK_RE.finditer(text))
+    if marks:
+        text = text[marks[-1].end() :]
+    cut = _ADDRESS_CUT_RE.search(text)
+    if cut:
+        text = text[: cut.start()]
+    text = text.strip(" ,.;")
+    if not text or _ADDRESS_STUB_RE.match(text):
+        return ""
+    return text[:1000]
+
+
+def clean_stored_addresses() -> int:
+    """Перезаписать адреса, в которых остался заголовок приказа или хвост реестра."""
+
+    updated = 0
+    pending = HeritageObject.objects.exclude(address="").iterator()
+    for item in pending:
+        cleaned = clean_address(item.address)
+        if cleaned == item.address:
+            continue
+        item.address = cleaned
+        item.save(update_fields=["address", "updated_at"])
+        updated += 1
+    return updated
+
+
 def parse_order_title(title: str) -> ParsedTitle:
     text = _SPACE_RE.sub(" ", (title or "").strip())
     name_match = _NAME_RE.search(text)
-    address_match = _ADDRESS_RE.search(text)
     category_match = _CATEGORY_RE.search(text)
     kind_match = _KIND_RE.search(text)
     date_match = _ORDER_DATE_RE.search(text)
@@ -288,7 +329,7 @@ def parse_order_title(title: str) -> ParsedTitle:
     name = name_match.group(1).strip() if name_match else ""
     if not name:
         name = text[:500]
-    address = address_match.group(1).strip(" .") if address_match else ""
+    address = clean_address(text) if _ADDRESS_MARK_RE.search(text) else ""
     return ParsedTitle(
         name=name[:500],
         address=address[:1000],

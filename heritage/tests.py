@@ -24,6 +24,7 @@ from heritage.models import (
     LegalStatus,
     Obligation,
     ObligationStatus,
+    LoginThrottle,
     StaffNotice,
     Summary,
     traffic_for,
@@ -42,6 +43,7 @@ from heritage.services.order_text import (
 from heritage.services.orders import (
     add_years,
     backfill_order_numbers,
+    clean_address,
     import_manifest,
     normalize_work,
     number_from_title,
@@ -103,6 +105,38 @@ class AuthTests(BaseViewTest):
             again = self.client.get(reverse("dashboard"))
             self.assertRedirects(again, reverse("login"), fetch_redirect_response=False)
 
+    def test_login_pauses_after_five_failures_from_one_address(self):
+        with override_settings(INSPECTOR_PASSWORD="secret"):
+            for _ in range(4):
+                wrong = self.client.post(reverse("login"), {"password": "no"})
+                self.assertContains(wrong, "Неверный пароль")
+            still_open = self.client.post(reverse("login"), {"password": "secret"})
+            self.assertRedirects(still_open, reverse("dashboard"), fetch_redirect_response=False)
+            self.assertFalse(LoginThrottle.objects.exists())
+            self.client.post(reverse("logout"))
+
+            for _ in range(5):
+                paused = self.client.post(reverse("login"), {"password": "no"})
+            self.assertContains(paused, "Подождите 15 минут")
+            blocked = self.client.post(reverse("login"), {"password": "secret"})
+            self.assertContains(blocked, "Подождите 15 минут")
+            self.assertNotIn("okn_inspector", self.client.session)
+            row = LoginThrottle.objects.get()
+            row.locked_until = timezone.now() - timedelta(seconds=1)
+            row.save(update_fields=["locked_until"])
+            opened = self.client.post(reverse("login"), {"password": "secret"})
+            self.assertRedirects(opened, reverse("dashboard"), fetch_redirect_response=False)
+
+    def test_admin_login_uses_the_same_pause(self):
+        for _ in range(5):
+            self.client.post(reverse("admin:login"), {"username": "nobody", "password": "no"})
+        blocked = self.client.post(
+            reverse("admin:login"),
+            {"username": "nobody", "password": "secret"},
+        )
+        self.assertEqual(blocked.status_code, 429)
+        self.assertContains(blocked, "Подождите 15 минут", status_code=429)
+
     def test_dashboard_opens_without_login(self):
         client = Client()
         response = client.get(reverse("dashboard"))
@@ -147,8 +181,9 @@ class ObligationViewTests(BaseViewTest):
             {"region": "Новгородская область"},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Церковь Спаса")
-        self.assertNotContains(response, "Псковская область")
+        names = [item.object.name for item in response.context["page"].object_list]
+        self.assertIn("Церковь Спаса", names)
+        self.assertNotIn("Дом", names)
 
     def test_edit_action_preserves_status(self):
         original_requirement_type = self.obligation.requirement_type
@@ -965,6 +1000,33 @@ class OrderFieldTests(TestCase):
         self.assertEqual(parsed.issued_date, date(2026, 11, 2))
         self.assertIn("Никольская ул., д. 4", parsed.address)
 
+    def test_clean_address_drops_order_text_and_registry_tail(self):
+        glued = (
+            "НоПриказ от 16.10.2023 №233 Об утверждении охранного обязательства "
+            "расположенного по адресу (местонахождение): НоПриказ от 16.10.2023 №233 "
+            "расположенного по адресу (местонахождение): "
+            "Новгородская область, Старорусский район, ул. Кириллова, д. 6"
+        )
+        self.assertEqual(
+            clean_address(glued),
+            "Новгородская область, Старорусский район, ул. Кириллова, д. 6",
+        )
+        registry = (
+            "Новгородская область, г. Старая Русса ул. Возрождения, 34 "
+            "в единый государственный реестр объектов культурного наследия "
+            "об утверждении границ его территории и предмета охраны"
+        )
+        self.assertEqual(
+            clean_address(registry),
+            "Новгородская область, г. Старая Русса ул. Возрождения, 34",
+        )
+        self.assertEqual(clean_address("Н"), "")
+        self.assertEqual(clean_address("Новго"), "")
+        self.assertEqual(
+            clean_address("Новгородская область, Валдайский район"),
+            "Новгородская область, Валдайский район",
+        )
+
     def test_kind_and_leap_day(self):
         parsed = parse_order_title(
             "Приказ от 16.10.2026 №885 объекта культурного наследия "
@@ -1598,6 +1660,127 @@ class RegistryRegressionTests(BaseViewTest):
         response = self.client.get(reverse("map"))
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Неподтверждённый объект")
+
+    def test_obligation_header_sorts_by_name(self):
+        late = HeritageObject.objects.create(name="Якорь", region="Новгородская область")
+        early = HeritageObject.objects.create(name="Арка", region="Новгородская область")
+        Obligation.objects.create(
+            object=late,
+            document=self.document,
+            status=ObligationStatus.IN_PROGRESS,
+            legal_status=LegalStatus.ACTIVE,
+        )
+        Obligation.objects.create(
+            object=early,
+            document=self.document,
+            status=ObligationStatus.IN_PROGRESS,
+            legal_status=LegalStatus.ACTIVE,
+        )
+        response = self.client.get(
+            reverse("obligation_list"),
+            {"sort": "object", "dir": "asc"},
+        )
+        names = [item.object.name for item in response.context["page"].object_list]
+        self.assertLess(names.index("Арка"), names.index("Якорь"))
+        self.assertContains(response, "sort=object")
+        self.assertContains(response, "Название ↑")
+
+    def test_obligation_header_sorts_order_number_as_integer(self):
+        late = HeritageObject.objects.create(name="Сотня", region="Новгородская область")
+        early = HeritageObject.objects.create(name="Девяносто", region="Новгородская область")
+        early.registration_number = "532111322020145"
+        early.save(update_fields=["registration_number"])
+        Obligation.objects.create(
+            object=late,
+            document=self.document,
+            order_number="100",
+            status=ObligationStatus.IN_PROGRESS,
+            legal_status=LegalStatus.ACTIVE,
+        )
+        Obligation.objects.create(
+            object=early,
+            document=self.document,
+            order_number="99",
+            status=ObligationStatus.IN_PROGRESS,
+            legal_status=LegalStatus.ACTIVE,
+        )
+        response = self.client.get(
+            reverse("obligation_list"),
+            {"sort": "order", "dir": "asc"},
+        )
+        numbers = [item.order_number for item in response.context["page"].object_list]
+        self.assertLess(numbers.index("99"), numbers.index("100"))
+        self.assertContains(response, "Приказ ↑")
+        self.assertContains(response, "рег. номер: 532111322020145")
+
+    def test_execution_status_column_sorts_overdue_first(self):
+        today = timezone.localdate()
+        overdue = HeritageObject.objects.create(name="Истёк", region="Новгородская область")
+        running = HeritageObject.objects.create(name="Идёт", region="Новгородская область")
+        Obligation.objects.create(
+            object=overdue,
+            document=self.document,
+            deadline=today - timedelta(days=2),
+            status=ObligationStatus.IN_PROGRESS,
+            legal_status=LegalStatus.ACTIVE,
+        )
+        Obligation.objects.create(
+            object=running,
+            document=self.document,
+            deadline=today + timedelta(days=40),
+            status=ObligationStatus.IN_PROGRESS,
+            legal_status=LegalStatus.ACTIVE,
+        )
+        self.obligation.status = ObligationStatus.COMPLETED
+        self.obligation.legal_status = LegalStatus.ACTIVE
+        self.obligation.save(update_fields=["status", "legal_status"])
+        response = self.client.get(
+            reverse("obligation_list"),
+            {"sort": "status", "dir": "asc"},
+        )
+        names = [item.object.name for item in response.context["page"].object_list]
+        self.assertLess(names.index("Истёк"), names.index("Идёт"))
+        self.assertLess(names.index("Идёт"), names.index("Церковь Спаса"))
+
+    def test_region_filter_reads_district_from_address(self):
+        self.heritage_object.address = (
+            "Новгородская область, Боровичекий район, д. Шегрино"
+        )
+        self.heritage_object.save(update_fields=["address"])
+        other = HeritageObject.objects.create(
+            name="Дом в Пскове",
+            region="Псковская область",
+        )
+        Obligation.objects.create(
+            object=other,
+            document=self.document,
+            status=ObligationStatus.IN_PROGRESS,
+            legal_status=LegalStatus.ACTIVE,
+        )
+        response = self.client.get(
+            reverse("obligation_list"),
+            {"region": "Боровичский район"},
+        )
+        self.assertContains(response, "Церковь Спаса")
+        self.assertNotContains(response, "Дом в Пскове")
+        self.assertContains(response, "Боровичский район")
+
+    def test_notice_list_paginates(self):
+        for index in range(51):
+            obj = HeritageObject.objects.create(
+                name=f"Дом {index:02d}",
+                region="Новгородская область",
+            )
+            Obligation.objects.create(
+                object=obj,
+                document=self.document,
+                deadline=self.today if hasattr(self, "today") else timezone.localdate(),
+                status=ObligationStatus.IN_PROGRESS,
+                legal_status=LegalStatus.ACTIVE,
+            )
+        response = self.client.get(reverse("notice_list"))
+        self.assertEqual(response.context["page"].paginator.num_pages, 2)
+        self.assertContains(response, "из 2")
 
     def test_execution_status_is_computed(self):
         self.obligation.deadline = timezone.localdate() - timedelta(days=1)

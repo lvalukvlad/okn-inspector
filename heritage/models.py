@@ -171,6 +171,12 @@ class HeritageObject(UUIDModel, TimestampedModel):
         precision = ((self.metadata or {}).get("geocode") or {}).get("precision")
         return {"house": "дом", "street": "улица"}.get(precision or "", "")
 
+    @property
+    def shown_place(self) -> str:
+        from heritage.services.places import shown_place
+
+        return shown_place(self.address, self.region)
+
     def current_order(self):
         active = [
             item
@@ -600,3 +606,18 @@ class RiskScore(UUIDModel, TimestampedModel):
 
     def __str__(self) -> str:
         return f"{self.obligation} / {self.risk_level}"
+
+
+class LoginThrottle(models.Model):
+    """Счётчик неверных входов с одного адреса. Общий для инспекции и админки."""
+
+    ip = models.CharField("Адрес", max_length=64, unique=True)
+    failures = models.PositiveSmallIntegerField("Ошибки подряд", default=0)
+    locked_until = models.DateTimeField("Пауза до", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Пауза входа"
+        verbose_name_plural = "Паузы входа"
+
+    def __str__(self) -> str:
+        return self.ip

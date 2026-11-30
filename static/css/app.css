@@ -510,6 +510,18 @@ tbody tr:hover { background: color-mix(in srgb, var(--accent-2) 5%, transparent)
 td { font-size: 13px; }
 .cell-main { font-weight: 600; }
 .cell-sub { color: var(--muted); font-size: 11px; }
+th.is-sortable { cursor: pointer; }
+th.is-sortable.is-asc,
+th.is-sortable.is-desc { color: var(--accent); text-decoration: underline; }
+th.is-sortable.is-asc::after { content: " ↑"; }
+th.is-sortable.is-desc::after { content: " ↓"; }
+td.open-cell { width: 12rem; max-width: 16rem; }
+td.open-cell .cell-sub,
+td.open-cell .cell-sub a {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
 .table-empty { padding: 34px; text-align: center; color: var(--muted); }
 
 /* ---------- badges / pills ---------- */

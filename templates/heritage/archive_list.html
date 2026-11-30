@@ -7,35 +7,50 @@
 <div class="page-head">
     <div>
         <h1>Архив</h1>
-        <p>Найдено: {{ total }}. Здесь приказы, которые больше не контролируются: пять лет с даты приказа прошли или приказ отменён более новым. Файлы остаются.</p>
+        <p>Найдено: {{ total }}.</p>
     </div>
 </div>
 
 <form method="get" class="filters filters-archive">
-    <p class="filter-wide"><label><span>Поиск</span><input type="search" name="q" value="{{ q }}" placeholder="Объект, номер приказа, основание"></label></p>
+    <p class="filter-wide"><label><span>Поиск</span><input type="search" name="q" value="{{ q }}" placeholder="Название, адрес или номер приказа"></label></p>
     <p class="gap8">
+        {% if sort %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+        {% if direction %}<input type="hidden" name="dir" value="{{ direction }}">{% endif %}
         <button class="button button-primary" type="submit">Найти</button>
         <a class="button button-ghost" href="{% url 'archive_list' %}">Сброс</a>
     </p>
 </form>
-
 <section class="panel">
     {% if page.object_list %}
-    <div class="doc-feed">
-        {% for item in page.object_list %}
-        <a class="doc-feed-item" href="{% url 'obligation_detail' item.pk %}">
-            <div>
-                <div class="doc-feed-title">{{ item.object.name }}</div>
-                <div class="cell-sub">№{{ item.order_number|default:"—" }} · {{ item.legal_status_label }}{% if item.void_reason %} · {{ item.void_reason }}{% endif %}</div>
-            </div>
-            <div class="doc-feed-meta">
-                <span>{% if item.voided_on %}{{ item.voided_on|date:"d.m.Y" }}{% else %}{{ item.issued_date|date:"d.m.Y" }}{% endif %}</span>
-                {% if item.document.file %}
-                <span>PDF сохранён</span>
-                {% endif %}
-            </div>
-        </a>
-        {% endfor %}
+    <div class="table-wrap">
+        <table>
+            <thead><tr>
+                <th>{% include "heritage/_sort_link.html" with key="object" label="Объект" %}</th>
+                <th>{% include "heritage/_sort_link.html" with key="order" label="Номер приказа" %}</th>
+                <th>{% include "heritage/_sort_link.html" with key="date" label="Дата" %}</th>
+                <th></th>
+            </tr></thead>
+            <tbody>
+            {% for item in page.object_list %}
+            <tr>
+                <td>
+                    <a class="cell-main" href="{% url 'obligation_detail' item.pk %}">{{ item.object.name }}</a>
+                </td>
+                <td>
+                    <a class="cell-main" href="{% url 'obligation_detail' item.pk %}">№{{ item.order_number|default:"—" }}</a>
+                    <div class="cell-sub">{{ item.legal_status_label }}{% if item.void_reason %} · {{ item.void_reason }}{% endif %}</div>
+                </td>
+                <td>
+                    {% if item.voided_on %}{{ item.voided_on|date:"d.m.Y" }}{% else %}{{ item.issued_date|date:"d.m.Y"|default:"—" }}{% endif %}
+                    {% if item.document.file %}<div class="cell-sub">PDF сохранён</div>{% endif %}
+                </td>
+                <td class="open-cell">
+                    <a class="link-arrow" href="{% url 'obligation_detail' item.pk %}">Открыть {% include "includes/icon.html" with name="arrow-right" %}</a>
+                </td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
     </div>
     {% else %}
     <div class="empty-state">

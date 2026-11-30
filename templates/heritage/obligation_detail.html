@@ -9,7 +9,7 @@
         <span class="eyebrow">Охранное обязательство</span>
         <h1>{{ obligation.object.name }}</h1>
         <p class="muted">{{ obligation.object.address|default:"адрес не указан" }}</p>
-        <p class="muted">Приказ {% if obligation.order_number %}№{{ obligation.order_number }}{% else %}без номера{% endif %}{% if obligation.object.registration_number %} · рег. {{ obligation.object.registration_number }}{% endif %}{% if obligation.object.category %} · {{ obligation.object.category }}{% endif %}</p>
+        <p class="muted">Приказ {% if obligation.order_number %}№{{ obligation.order_number }}{% else %}без номера{% endif %}{% if obligation.object.registration_number %} · рег. номер: {{ obligation.object.registration_number }}{% endif %}{% if obligation.object.category %} · {{ obligation.object.category }}{% endif %}</p>
     </div>
     <div class="head-actions">
         <span class="badge legal-{{ obligation.legal_status }}">{{ obligation.legal_status_label }}</span>
@@ -128,7 +128,7 @@
 
     {% if extracted_obligations %}
     <div class="table-wrap">
-        <table class="preservation-table">
+        <table class="preservation-table js-col-sort">
             <thead>
                 <tr>
                     <th>№ п/п</th>

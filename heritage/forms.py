@@ -194,17 +194,7 @@ class ObligationFilterForm(forms.Form):
         label="Срок до",
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
-    sort = forms.ChoiceField(
-        required=False,
-        label="Сортировка",
-        choices=[
-            ("priority", "По приоритету"),
-            ("deadline", "По сроку"),
-            ("issued", "По дате приказа"),
-            ("object", "По объекту"),
-        ],
-        initial="priority",
-    )
+    sort = forms.CharField(required=False, label="Сортировка")
     legal = forms.ChoiceField(
         label="Актуальность",
         required=False,
@@ -380,6 +370,8 @@ class MapFilterForm(forms.Form):
             ("overdue", "Просрочено"),
             ("critical", "До 20 дней"),
             ("warning", "21–30 дней"),
+            ("planned", "Больше 30 дней"),
+            ("none", "Без срока"),
         ],
     )
 

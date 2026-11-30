@@ -66,7 +66,7 @@
             </div>
             <form class="global-search" method="get" action="{% url 'obligation_list' %}">
                 {% include "includes/icon.html" with name="search" %}
-                <input type="search" name="q" placeholder="Найти объект, требование, цитату…" value="{{ request.GET.q|default:'' }}">
+                <input type="search" name="q" placeholder="Название, адрес или номер приказа" value="{{ request.GET.q|default:'' }}">
             </form>
             <div class="topbar-actions">
                 {% block topbar_actions %}

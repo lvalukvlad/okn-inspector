@@ -62,61 +62,13 @@
 <div class="table-wrap" style="margin-top: 16px;">
     <table>
         <thead><tr>
-            <th>
-                {% if sort == "name" and direction == "asc" %}
-                <a class="cell-filter is-on" href="{% querystring sort="name" dir="desc" page=None %}">Объект ↓</a>
-                {% elif sort == "name" %}
-                <a class="cell-filter is-on" href="{% querystring sort="name" dir="asc" page=None %}">Объект ↑</a>
-                {% else %}
-                <a class="cell-filter" href="{% querystring sort="name" dir="asc" page=None %}">Объект</a>
-                {% endif %}
-            </th>
-            <th>
-                {% if sort == "priority" and direction == "asc" %}
-                <a class="cell-filter is-on" href="{% querystring sort="priority" dir="desc" page=None %}">Приоритет ↓</a>
-                {% elif sort == "priority" %}
-                <a class="cell-filter is-on" href="{% querystring sort="priority" dir="asc" page=None %}">Приоритет ↑</a>
-                {% else %}
-                <a class="cell-filter" href="{% querystring sort="priority" dir="asc" page=None %}">Приоритет</a>
-                {% endif %}
-            </th>
-            <th>
-                {% if sort == "deadline" and direction == "asc" %}
-                <a class="cell-filter is-on" href="{% querystring sort="deadline" dir="desc" page=None %}">Ближайший срок ↓</a>
-                {% elif sort == "deadline" %}
-                <a class="cell-filter is-on" href="{% querystring sort="deadline" dir="asc" page=None %}">Ближайший срок ↑</a>
-                {% else %}
-                <a class="cell-filter" href="{% querystring sort="deadline" dir="asc" page=None %}">Ближайший срок</a>
-                {% endif %}
-            </th>
-            <th>
-                {% if sort == "region" and direction == "asc" %}
-                <a class="cell-filter is-on" href="{% querystring sort="region" dir="desc" page=None %}">Регион ↓</a>
-                {% elif sort == "region" %}
-                <a class="cell-filter is-on" href="{% querystring sort="region" dir="asc" page=None %}">Регион ↑</a>
-                {% else %}
-                <a class="cell-filter" href="{% querystring sort="region" dir="asc" page=None %}">Регион</a>
-                {% endif %}
-            </th>
-            <th>
-                {% if sort == "type" and direction == "asc" %}
-                <a class="cell-filter is-on" href="{% querystring sort="type" dir="desc" page=None %}">Тип ↓</a>
-                {% elif sort == "type" %}
-                <a class="cell-filter is-on" href="{% querystring sort="type" dir="asc" page=None %}">Тип ↑</a>
-                {% else %}
-                <a class="cell-filter" href="{% querystring sort="type" dir="asc" page=None %}">Тип</a>
-                {% endif %}
-            </th>
-            <th>
-                {% if sort == "obligations" and direction == "asc" %}
-                <a class="cell-filter is-on" href="{% querystring sort="obligations" dir="desc" page=None %}">Обязательств ↓</a>
-                {% elif sort == "obligations" %}
-                <a class="cell-filter is-on" href="{% querystring sort="obligations" dir="asc" page=None %}">Обязательств ↑</a>
-                {% else %}
-                <a class="cell-filter" href="{% querystring sort="obligations" dir="asc" page=None %}">Обязательств</a>
-                {% endif %}
-            </th>
-            <th>Приказ</th>
+            <th>{% include "heritage/_sort_link.html" with key="name" label="Объект" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="priority" label="Приоритет" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="deadline" label="Ближайший срок" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="region" label="Регион" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="type" label="Тип" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="obligations" label="Обязательств" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="order" label="Приказ" %}</th>
             <th></th>
         </tr></thead>
         <tbody>
@@ -168,16 +120,16 @@
                     <a class="cell-filter" href="{% querystring deadline=iso page=None %}">{{ item.nearest_deadline|date:"d.m.Y" }}</a>
                     {% endif %}
                     {% endwith %}
-                {% else %}—{% endif %}
+                {% else %}Без срока{% endif %}
             </td>
             <td>
-                {% if item.region %}
-                    {% if region == item.region %}
-                    <a class="cell-filter is-on" href="{% querystring region=None page=None %}">{{ item.region }}</a>
+                {% with place=item.shown_place %}
+                    {% if region == place %}
+                    <a class="cell-filter is-on" href="{% querystring region=None page=None %}">{{ place }}</a>
                     {% else %}
-                    <a class="cell-filter" href="{% querystring region=item.region page=None %}">{{ item.region }}</a>
+                    <a class="cell-filter" href="{% querystring region=place page=None %}">{{ place }}</a>
                     {% endif %}
-                {% else %}—{% endif %}
+                {% endwith %}
             </td>
             <td>
                 {% if item.object_type %}

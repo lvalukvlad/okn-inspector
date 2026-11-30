@@ -7,7 +7,7 @@
 <div class="page-head">
     <div>
         <h1>Обязательства</h1>
-        <p>Найдено: {{ total }}. По умолчанию — действующие приказы с 2021 года. Конец действия считается как дата приказа плюс 5 лет.</p>
+        <p>Найдено: {{ total }}.</p>
     </div>
     <div class="head-actions">
         <a class="button button-primary" href="{% url 'document_list' %}">{% include "includes/icon.html" with name="upload" %}Загрузить документ</a>
@@ -15,18 +15,34 @@
 </div>
 
 <form method="get" class="filters filters-advanced">
-    <p class="filter-wide"><label><span>Поиск</span><input type="search" name="q" value="{{ form.q.value|default:'' }}" placeholder="Объект, требование, цитата"></label></p>
+    <p class="filter-wide"><label><span>Поиск</span><input type="search" name="q" value="{{ form.q.value|default:'' }}" placeholder="Название, адрес или номер приказа"></label></p>
     <p><label><span>Статус</span>{{ form.status }}</label></p>
     <p><label><span>Приоритет</span>{{ form.priority }}</label></p>
-    <p><label><span>Вид объекта</span><input type="text" name="kind" value="{{ form.kind.value|default:'' }}" placeholder="памятник"></label></p>
-    <p><label><span>Регион</span><input type="text" name="region" value="{{ form.region.value|default:'' }}" placeholder="Новгородская область"></label></p>
-    <p><label><span>Тип объекта</span><input type="text" name="object_type" value="{{ form.object_type.value|default:'' }}" placeholder="церковь"></label></p>
+    <p><label><span>Вид объекта</span>
+        <select name="kind">
+            <option value="">Все виды</option>
+            {% for value in kinds %}<option value="{{ value }}" {% if value == form.kind.value %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+    </label></p>
+    <p><label><span>Регион</span>
+        <select name="region">
+            <option value="">Все регионы</option>
+            {% for value in regions %}<option value="{{ value }}" {% if value == form.region.value %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+    </label></p>
+    <p><label><span>Тип объекта</span>
+        <select name="object_type">
+            <option value="">Все типы</option>
+            {% for value in object_types %}<option value="{{ value }}" {% if value == form.object_type.value %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+    </label></p>
     <p><label><span>Срок от</span>{{ form.deadline_from }}</label></p>
     <p><label><span>Срок до</span>{{ form.deadline_to }}</label></p>
-    <p><label><span>Сортировка</span>{{ form.sort }}</label></p>
     <p><label><span>Актуальность</span>{{ form.legal }}</label></p>
     <p><label><span>Период</span>{{ form.scope }}</label></p>
     <p class="gap8" style="grid-column: span 2;">
+        {% if sort %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+        {% if direction %}<input type="hidden" name="dir" value="{{ direction }}">{% endif %}
         <button class="button button-primary" type="submit">{% include "includes/icon.html" with name="filter" %}Применить</button>
         <a class="button button-ghost" href="{% url 'obligation_list' %}">Сброс</a>
     </p>
@@ -59,7 +75,17 @@
 {% if page.object_list %}
 <div class="table-wrap">
     <table>
-        <thead><tr><th>Приказ</th><th>Название</th><th>Адрес</th><th>Категория</th><th>Проектные работы</th><th>Производственные работы</th><th>Статус исполнения</th><th>Действует до</th><th></th></tr></thead>
+        <thead><tr>
+            <th>{% include "heritage/_sort_link.html" with key="order" label="Приказ" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="object" label="Название" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="address" label="Адрес" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="category" label="Категория" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="project" label="Проектные работы" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="production" label="Производственные работы" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="status" label="Статус исполнения" %}</th>
+            <th>{% include "heritage/_sort_link.html" with key="valid" label="Действует до" %}</th>
+            <th></th>
+        </tr></thead>
         <tbody>
         {% for item in page.object_list %}
         <tr>
@@ -69,7 +95,7 @@
             </td>
             <td>
                 <a class="cell-main" href="{% url 'obligation_detail' item.pk %}">{{ item.object.name }}</a>
-                <div class="cell-sub">{% if item.object.registration_number %}рег. {{ item.object.registration_number }}{% else %}рег. номер не указан{% endif %}</div>
+                <div class="cell-sub">{% if item.object.registration_number %}рег. номер: {{ item.object.registration_number }}{% else %}рег. номер не указан{% endif %}</div>
             </td>
             <td>{{ item.object.address|default:"—" }}</td>
             <td>
@@ -107,7 +133,7 @@
                 </span>
             </div>
             </td>
-            <td>
+            <td class="open-cell">
                 <a class="link-arrow" href="{% url 'obligation_detail' item.pk %}">Открыть {% include "includes/icon.html" with name="arrow-right" %}</a>
                 <div class="cell-sub"><a href="{% url 'document_detail' item.document.pk %}">{{ item.document.filename|default:"Документ" }}</a></div>
             </td>
