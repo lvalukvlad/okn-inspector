@@ -2,11 +2,11 @@
 
 AI-сервис для инспекции государственной охраны объектов культурного наследия:
 
-- **Django 5.2** — веб-интерфейс, auth, admin, формы, шаблоны;
-- **PostgreSQL** — объекты, обязательства, документы, пользователи, сводки;
-- **DeepSeek** — extraction и RAG-ответы (OpenRouter как резерв);
-- **ChromaDB + FastEmbed** — локальный векторный поиск по документам;
-- **human-in-the-loop** — draft → confirmed → сводки и риски.
+- **Django 5.2** — веб-интерфейс, admin, формы, шаблоны;
+- **PostgreSQL** — объекты, обязательства, документы, сводки;
+- **локальный парсер приказов** — извлечение сроков из PDF без облака;
+- **ChromaDB + FastEmbed** — локальный векторный поиск (CLI / скрытый контур);
+- **DeepSeek / OpenRouter** — опционально для RAG-чата и cloud extraction (вне меню).
 
 Streamlit больше не используется: UI полностью на Django.
 
@@ -20,14 +20,16 @@ pip install -e ".[dev,rag]"
 cp -n .env.example .env
 ```
 
-Ключ `DEEPSEEK_API_KEY` для открытия сайта не нужен. Он нужен только для кнопки извлечения на карточке документа и для страницы чата.
+Ключ `DEEPSEEK_API_KEY` для открытия сайта и загрузки PDF **не нужен**.
+Извлечение на карточке документа идёт локальным парсером.
+Ключ нужен только для скрытого RAG-чата (`/chat/`) и CLI cloud extraction.
 
-Поднять локальный PostgreSQL без root и применить миграции. Скрипт слушает `127.0.0.1:5433`, база `okn`, пользователь `okn`, пароль пустой. Такой адрес уже стоит в настройках, в `.env` его менять не нужно.
+Поднять локальный PostgreSQL без root и применить миграции. Скрипт слушает
+`127.0.0.1:5433`, база `okn`, пользователь `okn`, пароль пустой.
 
 ```bash
 ./scripts/init_local_pg.sh
 python manage.py migrate
-python manage.py createsuperuser
 ```
 
 Запустить сервис:
@@ -36,43 +38,61 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
-Открыть http://127.0.0.1:8000/ и войти под созданным пользователем. Админка:
-http://127.0.0.1:8000/admin/.
+Открыть http://127.0.0.1:8000/. Если в `.env` пустой `INSPECTOR_PASSWORD`, сайт открыт без входа.
+Иначе это общий пароль инспекции, кнопка «Выйти» завершает сеанс.
+Админка (если нужен superuser): http://127.0.0.1:8000/admin/.
 
-Проверить LLM:
+Docker-демо, без ключа LLM. PDF загрузок лежат в `data/uploads`, корпус монтируется только на чтение из `materials/`:
+
+```bash
+docker compose up --build
+```
+
+Сайт: http://127.0.0.1:8000/, пароль `inspector`. Postgres контейнера слушает `127.0.0.1:5434`.
+Домен, VPS и HTTPS подключаются позже. Облачный LLM для этого контура не нужен:
+сроки читает локальный текстовый слой и Tesseract внутри образа.
+
+Проверить LLM (опционально):
 
 ```bash
 python scripts/check_llm.py
 ```
 
-Загрузить и проиндексировать учебный пример:
+Загрузить и проиндексировать учебный пример для RAG:
 
 ```bash
 python manage.py index_docs examples/sample_obligation.txt --rebuild
 ```
 
-Полный ingestion с extraction:
+Полный ingestion с cloud extraction (нужен ключ):
 
 ```bash
 python manage.py ingest_document examples/sample_obligation.txt
 ```
 
-## Страницы
+## Страницы в меню
 
 - `/` — обзор: документы, объекты, обязательства, просрочки, ближайшие сроки.
 - `/documents/` — загрузка и список документов.
-- `/documents/<id>/` — карточка документа, обработка, draft-обязательства.
+- `/documents/<id>/` — карточка документа, локальное извлечение, сохранение приказа.
 - `/objects/` — объекты с фильтрами по региону и типу.
 - `/objects/<id>/` — карточка объекта.
 - `/obligations/` — таблица обязательств с фильтрами по статусу, региону, типу и сроку.
-- `/obligations/<id>/` — карточка: редактирование, подтверждение, отклонение, цитата.
-- `/chat/` — RAG-чат с цитатами.
-- `/summaries/` — генерация и скачивание Markdown-сводок.
-- `/map/` — карта объектов: цвет по срочности исполнения обязательств, фильтры по типу, региону и срокам.
+- `/obligations/<id>/` — карточка: редактирование, выполнение, контрольный обход.
+- `/map/` — карта объектов: цвет по срочности, фильтры по типу, региону и срокам.
 - `/calendar/` — месяц дедлайнов и таймер «осталось N дней».
-- `/subscriptions/` — подписка на напоминания и журнал отправки.
-- `/admin/` — расширенное управление, фильтры, CSV-экспорт, массовое подтверждение.
+- `/notices/` — внутренние напоминания инспекции (светофор 30/20/просрочка).
+- `/archive/` — приказы, утратившие силу или с истёкшим сроком действия.
 - `/health` — JSON health-check для мониторинга.
+
+## Вне меню (отложенный контур)
+
+Страницы есть по прямому URL, в навигации не показаны:
+
+- `/chat/` — RAG-чат с цитатами. Нужны `DEEPSEEK_API_KEY` (или OpenRouter) и индекс
+  Chroma (`python manage.py index_docs …`). Без ключа форма покажет ошибку LLM.
+- `/summaries/` — Markdown-сводки из PostgreSQL без LLM (`model_version=db-v1`).
+  CLI: `python manage.py generate_summary`.
 
 ## Интерфейс
 
@@ -92,7 +112,8 @@ python manage.py ingest_document examples/sample_obligation.txt
 | Состояние | `condition_level` + `condition_details` |
 | Срок | `deadline` или `deadline_raw` («3–5 лет») |
 
-Позже эти правила заменит риск-модель; поле и интерфейс останутся.
+На карте метка «Без срока» значит: среди действующих приказов нет даты
+ближайших работ (`deadline` пустой) — не путать с отсутствием приказа.
 
 ## Приоритеты и закрытие
 
@@ -105,14 +126,13 @@ python manage.py ingest_document examples/sample_obligation.txt
 | До срока осталось 21–30 дней | 2 |
 | До срока осталось более 30 дней | 3 |
 | Срок не установлен | 4 |
-| Выполнено / отклонено | 9 |
+| Выполнено | 9 |
 
 Приоритет объекта определяется по наиболее срочному действующему
 обязательству, находящемуся в работе.
 
 Внутри одного ранга обязательства сортируются по ближайшему сроку,
 затем по статусу и дате создания.
-
 
 Статус `completed` («Выполнено») ставится кнопкой в карточке или действием в
 Django Admin. Закрытое обязательство получает `completed_at`/`completed_by`,
@@ -129,10 +149,11 @@ python manage.py ingest_document файл.pdf --no-extract
 python manage.py index_docs data/ --rebuild
 python manage.py ask "Какие требования по фасаду?"
 python manage.py ask "Что сказано про кровлю?" --retrieval-only
-python manage.py generate_summary --status confirmed
+python manage.py generate_summary --status in_progress
 python manage.py generate_summary --status all --output outputs/summary.md
 python manage.py seed_demo
-python manage.py send_reminders
+python manage.py geocode_objects
+python manage.py index_object_search
 python scripts/check_llm.py
 ```
 
@@ -193,11 +214,11 @@ python manage.py migrate
 
 - `heritage_document` — документы и статус индексации;
 - `heritage_heritageobject` — объекты культурного наследия;
-- `heritage_obligation` — обязательства;
-- `heritage_workitem` — график работ;
-- `heritage_subscription`, `heritage_notification` — подписки и уведомления;
+- `heritage_obligation` — обязательства / приказы;
+- `heritage_staffnotice` — внутренние напоминания инспекции;
 - `heritage_summary` — сводки;
-- `heritage_extractionrun`, `heritage_riskscore` — аудит extraction и риски.
+- `heritage_extractionrun` — аудит cloud extraction;
+- `heritage_workitem`, `heritage_riskscore` — заготовки под график и риск (admin only).
 
 Связь с RAG: `Document.doc_id` совпадает с `doc_id` в metadata Chroma. Поэтому
 цитата `doc_id/page` из RAG открывает нужный документ в Django.
@@ -211,7 +232,7 @@ python manage.py migrate
 - `heritage/services/runtime.py` — singleton embedder/store, чтобы не грузить
   модель e5-large на каждый HTTP-запрос;
 - `heritage/services/rag.py` — Django-обёртка;
-- `heritage/services/ingestion.py` — файл → Chroma + extraction → ORM.
+- `heritage/services/ingestion.py` — файл → локальный preview / Chroma.
 
 Модель по умолчанию `intfloat/multilingual-e5-large` (~2,1 ГБ, скачивается один
 раз в `.cache/fastembed`). Если не хватает ресурсов:
@@ -242,6 +263,7 @@ heritage/
     ingestion.py
     rag.py
     summaries.py
+    notices.py
   management/commands/
     ingest_document.py
     index_docs.py
@@ -251,7 +273,6 @@ heritage/
 templates/
   base.html
   heritage/
-  registration/
 static/
   css/app.css
   js/app.js
@@ -322,20 +343,14 @@ python manage.py seed_demo
 OpenStreetMap запрашиваются браузером; список объектов рядом работает без сети.
 Календарь (`/calendar/`) — месячная сетка на шаблоне. Цвет — поле `urgency`.
 
-Напоминания:
+Напоминания в меню (`/notices/`) — внутренний список `StaffNotice` по светофору
+сроков. Внешняя доставка (Telegram/email) и страница подписок удалены.
 
-```bash
-python manage.py send_reminders
-```
-
-Пороги: 30 дней, 7 дней, день срока, просрочка. Повтор того же порога не шлётся.
-Кнопка «Отправить сейчас» в карточке пишет журнал всегда. Telegram — только если
-в `.env` есть `TELEGRAM_BOT_TOKEN`, а в подписке указан chat id.
-
-Кнопка «Сводка по фильтру» на списке обязательств берёт те же параметры, что таблица.
+Координаты для карты после загрузки PDF: `python manage.py geocode_objects`.
+Семантический поиск объектов: `python manage.py index_object_search`.
 
 ## Что дальше
 
 1. LLM-сводки поверх детерминированной сводки.
 2. pgvector — если понадобится единый PostgreSQL-контур.
-3. Планировщик `send_reminders` (cron) на сервере инспекции.
+3. Вернуть чат/сводки в меню, когда будут ключ и индекс.

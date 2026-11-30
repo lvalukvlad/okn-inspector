@@ -1,0 +1,9 @@
+.git
+.venv
+data
+staticfiles
+__pycache__
+*.pyc
+*.pdf
+.pgdata
+.env

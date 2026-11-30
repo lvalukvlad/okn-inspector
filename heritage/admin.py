@@ -12,11 +12,9 @@ from .models import (
     Document,
     ExtractionRun,
     HeritageObject,
-    Notification,
     Obligation,
     ObligationStatus,
     RiskScore,
-    Subscription,
     Summary,
     WorkItem,
 )
@@ -186,20 +184,6 @@ class WorkItemAdmin(admin.ModelAdmin):
     list_display = ("title", "obligation", "planned_end", "actual_end", "status")
     list_filter = ("status",)
     search_fields = ("title", "obligation__object__name")
-
-
-@admin.register(Subscription)
-class SubscriptionAdmin(admin.ModelAdmin):
-    list_display = ("user", "frequency", "channel", "telegram_chat_id", "active", "next_run_at")
-    list_filter = ("frequency", "channel", "active")
-    search_fields = ("user__username", "user__email")
-
-
-@admin.register(Notification)
-class NotificationAdmin(admin.ModelAdmin):
-    list_display = ("channel", "status", "sent_at", "subscription")
-    list_filter = ("channel", "status")
-    readonly_fields = ("created_at", "updated_at")
 
 
 @admin.register(Summary)

@@ -10,10 +10,7 @@
     </div>
 
     <div class="head-actions">
-        <span class="badge outline">
-            {% include "includes/icon.html" with name="documents" %}
-            {{ documents|length }} в базе
-        </span>
+        <span class="badge outline">{% include "includes/icon.html" with name="documents" %} {{ documents_count }} в базе</span>
     </div>
 </div>
 
@@ -148,4 +145,5 @@
     {% endif %}
 
 </section>
+{% include "heritage/_pagination.html" with page=page %}
 {% endblock %}

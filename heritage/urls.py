@@ -7,6 +7,8 @@ from . import views
 urlpatterns = [
     path("health", views.health, name="health"),
     path("health/", views.health),
+    path("login/", views.login_view, name="login"),
+    path("logout/", views.logout_view, name="logout"),
     path("", views.dashboard, name="dashboard"),
     path("documents/", views.document_list, name="document_list"),
     path("documents/<uuid:pk>/", views.document_detail, name="document_detail"),
@@ -20,7 +22,6 @@ urlpatterns = [
     path("summaries/<uuid:pk>/download/", views.summary_download, name="summary_download"),
     path("map/", views.map_view, name="map"),
     path("calendar/", views.calendar_view, name="calendar"),
-    path("subscriptions/", views.subscription_view, name="subscription"),
     path("archive/", views.archive_list, name="archive_list"),
     path("notices/", views.notice_list, name="notice_list"),
 ]

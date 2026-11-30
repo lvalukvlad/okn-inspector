@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Вход · ОКН.Инспектор</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+<main class="content" style="max-width: 420px; margin: 12vh auto;">
+    <section class="panel">
+        <span class="eyebrow">ОКН.Инспектор</span>
+        <h1>Вход</h1>
+        <p class="muted">Общая учётная запись инспекции.</p>
+        <form method="post" class="form-grid">
+            {% csrf_token %}
+            <label class="field full">
+                <span>Пароль</span>
+                <input type="password" name="password" autocomplete="current-password" required>
+            </label>
+            {% if error %}
+            <p class="document-notice error full" role="alert">{{ error }}</p>
+            {% endif %}
+            <button class="button button-primary" type="submit">Войти</button>
+        </form>
+    </section>
+</main>
+</body>
+</html>

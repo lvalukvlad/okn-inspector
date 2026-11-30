@@ -203,7 +203,6 @@
         </div>
         {% endif %}
 
-
         {% if revoked_orders %}
 
         <div class="document-notice warning full">
@@ -300,7 +299,6 @@
 
         {% endif %}
 
-
         <div id="extraction-progress"
              class="document-notice info full"
              role="status"
@@ -340,6 +338,57 @@
     </a>
     {% endif %}
 </section>
+
+{% if is_saved %}
+<section class="panel" style="margin-top: 18px;">
+    <div class="panel-header">
+        <div>
+            <h2>Сроки проектных и производственных работ</h2>
+            <p>Локальное чтение приказа. В облако текст не отправляется.</p>
+        </div>
+        {% if needs_deadline_reread %}
+        <form method="post">
+            {% csrf_token %}
+            <button class="button" type="submit" name="action" value="reread_deadlines">
+                Дочитать сроки
+            </button>
+        </form>
+        {% endif %}
+    </div>
+    {% for item in obligations %}
+    <div class="source-meta-row">
+        <span>Приказ{% if item.order_number %} № {{ item.order_number }}{% endif %}</span>
+        <span>
+            <a class="link" href="{% url 'obligation_detail' item.pk %}">{{ item.object.name }}</a>
+        </span>
+    </div>
+    <div class="source-meta-row">
+        <span>Проектные</span>
+        <span>
+            {% if item.project_works_raw %}
+                {{ item.project_works_raw }}{% if item.project_works_date %} · {{ item.project_works_date|date:"d.m.Y" }}{% endif %}
+            {% elif reread_attempted %}
+                в скане срок не прочитан
+            {% else %}
+                —
+            {% endif %}
+        </span>
+    </div>
+    <div class="source-meta-row">
+        <span>Производственные</span>
+        <span>
+            {% if item.production_works_raw %}
+                {{ item.production_works_raw }}{% if item.production_works_date %} · {{ item.production_works_date|date:"d.m.Y" }}{% endif %}
+            {% elif reread_attempted %}
+                в скане срок не прочитан
+            {% else %}
+                —
+            {% endif %}
+        </span>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
 
 <section class="panel" style="margin-top: 18px;">
     <div class="panel-header">

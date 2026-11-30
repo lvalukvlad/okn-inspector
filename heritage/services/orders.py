@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -24,7 +25,7 @@ from heritage.models import (
     is_no_need,
 )
 
-MATERIALS = Path("/home/ubuntuuser/Desktop/OKN/materials")
+MATERIALS = Path(os.getenv("OKN_MATERIALS", "/home/ubuntuuser/Desktop/OKN/materials"))
 DEFAULT_MANIFEST = MATERIALS / "corpus" / "manifest.csv"
 ORDER_YEARS = 5
 
@@ -42,6 +43,68 @@ _KIND_RE = re.compile(r"значения\s*\(([^)]+)\)", re.IGNORECASE)
 _ORDER_DATE_RE = re.compile(r"Приказ\s+от\s+(\d{2}\.\d{2}\.\d{4})", re.IGNORECASE)
 _ORDER_NUMBER_RE = re.compile(r"№\s*(\d+)")
 _DATE_FORMATS = ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y")
+_KIND_WORDS = {
+    "памятника": "памятник",
+    "памятник": "памятник",
+    "ансамбля": "ансамбль",
+    "ансамбль": "ансамбль",
+    "ансамоля": "ансамбль",
+    "достопримечательного места": "достопримечательное место",
+    "достопримечательное место": "достопримечательное место",
+}
+_LEVEL_LABELS = {
+    "федеральное": "федеральный",
+    "региональное": "региональный",
+    "местное": "местный",
+}
+_TYPE_WORDS = {
+    "амбар": "амбар",
+    "ансамбль": "ансамбль",
+    "башня": "башня",
+    "гимназия": "гимназия",
+    "гостиница": "гостиница",
+    "дача": "дача",
+    "двор": "двор",
+    "дом": "дом",
+    "здание": "здание",
+    "здания": "здание",
+    "казарма": "казарма",
+    "колокольня": "колокольня",
+    "комплекс": "комплекс",
+    "конюшня": "конюшня",
+    "корпус": "корпус",
+    "кухня-столовая": "кухня-столовая",
+    "лавка": "лавка",
+    "лавки": "лавка",
+    "ледник": "ледник",
+    "магазин": "магазин",
+    "манеж": "манеж",
+    "могила": "могила",
+    "монастырь": "монастырь",
+    "монумент": "монумент",
+    "ограда": "ограда",
+    "павильон": "павильон",
+    "памятник": "памятник",
+    "парк": "парк",
+    "погреб": "погреб",
+    "подворье": "подворье",
+    "постройка": "постройка",
+    "руины": "руины",
+    "сад": "сад",
+    "сарай": "сарай",
+    "склад": "склад",
+    "собор": "собор",
+    "столовая": "столовая",
+    "танк": "танк",
+    "усадьба": "усадьба",
+    "флигель": "флигель",
+    "хоз.постройка": "постройка",
+    "хозпостройка": "постройка",
+    "часовня": "часовня",
+    "церковь": "церковь",
+    "школа": "школа",
+    "электростанция": "электростанция",
+}
 
 
 @dataclass
@@ -182,6 +245,27 @@ def normalize_work(
     return text, parsed
 
 
+def canonical_kind(raw: str) -> str:
+    """В карточке сайта только три вида. «Ансамоля» — опечатка «ансамбль»."""
+    text = (raw or "").strip().casefold().replace("ё", "е")
+    return _KIND_WORDS.get(text, "")
+
+
+def level_label(category: str) -> str:
+    return _LEVEL_LABELS.get((category or "").strip(), category or "")
+
+
+def type_from_name(name: str) -> str:
+    """Первое слово названия, если это тип из корпуса. «Приказ» типом не является."""
+    parts = (name or "").replace("ё", "е").split()
+    if not parts:
+        return ""
+    word = parts[0].casefold().strip(".,;:«»()")
+    if word in {"хоз", "хоз."} and len(parts) > 1 and parts[1].casefold().startswith("построй"):
+        return "постройка"
+    return _TYPE_WORDS.get(word, "")
+
+
 def parse_order_title(title: str) -> ParsedTitle:
     text = _SPACE_RE.sub(" ", (title or "").strip())
     name_match = _NAME_RE.search(text)
@@ -200,14 +284,7 @@ def parse_order_title(title: str) -> ParsedTitle:
         category, level = "", ""
     kind = ""
     if kind_match:
-        raw_kind = kind_match.group(1).strip().casefold().replace("ё", "е")
-        kind = {
-            "памятника": "памятник",
-            "памятник": "памятник",
-            "ансамбля": "ансамбль",
-            "ансамбль": "ансамбль",
-            "достопримечательного места": "достопримечательное место",
-        }.get(raw_kind, raw_kind)
+        kind = canonical_kind(kind_match.group(1))
     name = name_match.group(1).strip() if name_match else ""
     if not name:
         name = text[:500]
@@ -341,7 +418,9 @@ def _fill_object(heritage_object: HeritageObject, data: dict) -> HeritageObject:
         heritage_object.name = name[:500]
     heritage_object.address = (data.get("address") or "").strip()[:1000]
     heritage_object.category = (data.get("category") or "").strip()[:50]
-    heritage_object.kind = (data.get("kind") or heritage_object.kind or "").strip()[:100]
+    heritage_object.kind = canonical_kind(data.get("kind") or heritage_object.kind or "")
+    if name and not (heritage_object.object_type or "").strip():
+        heritage_object.object_type = type_from_name(name)
     region = (data.get("region") or "").strip()
     if region:
         heritage_object.region = region[:200]
@@ -762,6 +841,8 @@ def import_manifest(
                 heritage_object.address = parsed.address
                 heritage_object.category = parsed.category
                 heritage_object.kind = parsed.kind
+                if not (heritage_object.object_type or "").strip():
+                    heritage_object.object_type = type_from_name(heritage_object.name)
                 heritage_object.region = heritage_object.region or "Новгородская область"
                 if not heritage_object.external_id:
                     heritage_object.external_id = doc_id[:100]

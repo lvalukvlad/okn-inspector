@@ -17,6 +17,8 @@ dependencies = [
     "psycopg[binary]>=3.2,<4",
     "django>=5.2,<5.3",
     "dj-database-url>=2.3,<4",
+    "gunicorn>=23,<24",
+    "whitenoise>=6.7,<7",
 ]
 
 [project.optional-dependencies]
@@ -27,7 +29,6 @@ dev = [
 rag = [
     "chromadb>=1.5,<2",
     "fastembed>=0.9,<1",
-    "rank-bm25>=0.2",
     # Совместимость с текущим окружением (onnxruntime/chromadb).
     "protobuf>=4.25.3,<7",
 ]

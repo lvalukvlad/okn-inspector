@@ -25,10 +25,10 @@
             {% for value in object_types %}<option value="{{ value }}" {% if value == object_type %}selected{% endif %}>{{ value }}</option>{% endfor %}
         </select>
     </label></p>
-    <p><label><span>Категория</span>
+    <p><label><span>Уровень</span>
         <select name="category">
-            <option value="">Все категории</option>
-            {% for value in categories %}<option value="{{ value }}" {% if value == category %}selected{% endif %}>{{ value }}</option>{% endfor %}
+            <option value="">Все уровни</option>
+            {% for value in categories %}<option value="{{ value }}" {% if value == category %}selected{% endif %}>{% if value == "федеральное" %}федеральный{% elif value == "региональное" %}региональный{% elif value == "местное" %}местный{% else %}{{ value }}{% endif %}</option>{% endfor %}
         </select>
     </label></p>
     <p><label><span>Вид</span>
@@ -51,7 +51,7 @@
 <div class="chips" style="margin-top: 14px;">
     {% if region %}<a class="chip is-active" href="{% querystring region=None page=None %}">Регион: {{ region }}</a>{% endif %}
     {% if object_type %}<a class="chip is-active" href="{% querystring object_type=None page=None %}">Тип: {{ object_type }}</a>{% endif %}
-    {% if category %}<a class="chip is-active" href="{% querystring category=None page=None %}">Категория: {{ category }}</a>{% endif %}
+    {% if category %}<a class="chip is-active" href="{% querystring category=None page=None %}">Уровень: {{ level_label }}</a>{% endif %}
     {% if kind %}<a class="chip is-active" href="{% querystring kind=None page=None %}">Вид: {{ kind }}</a>{% endif %}
     {% if priority %}<a class="chip is-active" href="{% querystring priority=None page=None %}">Приоритет: {{ priority_label }}</a>{% endif %}
     {% if deadline %}<a class="chip is-active" href="{% querystring deadline=None page=None %}">Срок: {{ deadline }}</a>{% endif %}
