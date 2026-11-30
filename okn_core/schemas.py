@@ -69,6 +69,16 @@ class ExtractedObligation(BaseModel):
     object_type: str | None = None
     condition_level: str | None = None
     condition_details: str | None = None
+    condition_level_source_page: int | None = Field(
+        default=None,
+        ge=1,
+        description="Страница PDF с общей оценкой технического состояния объекта",
+    )
+
+    condition_details_source_pages: list[int] = Field(
+        default_factory=list,
+        description="Страницы PDF, содержащие описание технического состояния объекта",
+    )
     requirement_type: str | None = None
     issued_date: date | None = None
     deadline: date | None = None
@@ -220,6 +230,45 @@ class ExtractedObligation(BaseModel):
 
         return max(0.0, min(1.0, number))
 
+class RevokedOrder(BaseModel):
+    """Приказ, признанный утратившим силу."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    order_number: str = Field(
+        min_length=1,
+        description="Номер отменённого приказа",
+    )
+
+    issued_date: date | None = Field(
+        default=None,
+        description="Дата издания отменённого приказа",
+    )
+
+    authority: str | None = Field(
+        default=None,
+        description="Орган, издавший отменённый приказ",
+    )
+
+    source_quote: str = Field(
+        min_length=1,
+        max_length=1500,
+        description=(
+            "Дословная цитата из документа, "
+            "подтверждающая утрату силы приказа"
+        ),
+    )
+
+    source_page: int | None = Field(
+        default=None,
+        ge=1,
+        description="Номер страницы PDF",
+    )
+
+    @field_validator("issued_date", mode="before")
+    @classmethod
+    def _parse_date(cls, value: Any) -> Any:
+        return _coerce_date(value)
 
 class ExtractionResult(BaseModel):
     """Результат извлечения по одному документу."""
@@ -227,7 +276,16 @@ class ExtractionResult(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     document_type: str = "иное"
-    objects: list[ExtractedObligation] = Field(default_factory=list)
+
+    objects: list[ExtractedObligation] = Field(
+        default_factory=list
+    )
+
+    revoked_orders: list[RevokedOrder] = Field(
+        default_factory=list,
+        description="Приказы, признанные утратившими силу",
+    )
+
     summary: str | None = None
     warnings: list[str] = Field(default_factory=list)
 

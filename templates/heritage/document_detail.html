@@ -63,15 +63,59 @@
             {{ order_form.kind }}
         </label>
 
-        <label class="field">
-            <span>Состояние объекта</span>
-            {{ order_form.condition_level }}
-        </label>
+        
+<div class="field">
+    <label for="{{ order_form.condition_level.id_for_label }}">
+        Состояние объекта
+    </label>
 
-        <label class="field">
-            <span>Описание состояния объекта</span>
-            {{ order_form.condition_details }}
-        </label>
+    {{ order_form.condition_level }}
+
+    {% if level_source_pages %}
+    <div class="condition-source" id="level-source">
+        Источник:
+        {% for page in level_source_pages %}
+            {% if document.file %}
+                <a href="{{ document.file.url }}#page={{ page }}"
+                   target="_blank"
+                   rel="noopener noreferrer">
+                    стр. {{ page }}
+                </a>
+            {% else %}
+                стр. {{ page }}
+            {% endif %}
+            {% if not forloop.last %}, {% endif %}
+        {% endfor %}
+    </div>
+    {% endif %}
+</div>
+
+<div class="field">
+    <label for="{{ order_form.condition_details.id_for_label }}">
+        Описание состояния объекта
+    </label>
+
+    {{ order_form.condition_details }}
+
+    {% if details_source_pages %}
+    <div class="condition-source" id="details-source">
+        Источник:
+        {% for page in details_source_pages %}
+            {% if document.file %}
+                <a href="{{ document.file.url }}#page={{ page }}"
+                   target="_blank"
+                   rel="noopener noreferrer">
+                    стр. {{ page }}
+                </a>
+            {% else %}
+                стр. {{ page }}
+            {% endif %}
+            {% if not forloop.last %}, {% endif %}
+        {% endfor %}
+    </div>
+    {% endif %}
+</div>
+
 
         <label class="field full">
             <span>Дата приказа</span>
@@ -154,38 +198,103 @@
         </div>
         {% endif %}
 
-        {% if revocation and not revoked_orders %}
-        <div class="document-notice warning full" role="alert">
-            В тексте документа обнаружена фраза
-            «признать утратившим силу».
-            Проверьте, какой приказ утратил силу.
-            Дату и основание укажите на карточке обязательства.
-        </div>
-        {% endif %}
 
         {% if revoked_orders %}
+
         <div class="document-notice warning full">
+
             <strong>Приказы, утратившие силу</strong>
 
             {% for order in revoked_orders %}
-            <p>
-                Приказ № {{ order.order_number }}
 
-                {% if order.issued_date %}
-                    от {{ order.issued_date|date:"d.m.Y" }}
+            <div style="margin-top: 12px;">
+
+                <strong>
+                    Приказ №{{ order.order_number }}
+
+                    {% if order.issued_date %}
+                        от {{ order.issued_date|date:"d.m.Y" }}
+                    {% endif %}
+                </strong>
+
+                {% if order.authority %}
+                <p>
+                    Орган: {{ order.authority }}
+                </p>
+                {% endif %}
+
+                {% if order.source_page %}
+                <p>
+                    Источник: страница {{ order.source_page }}
+                    исходного документа.
+                </p>
                 {% endif %}
 
                 {% if order.url %}
-                    — <a class="link" href="{{ order.url }}">
-                        Открыть карточку приказа
+
+                <p>
+                    <a class="link" href="{{ order.url }}">
+                        Открыть карточку приказа →
                     </a>
+                </p>
+
+                {% elif order.ambiguous %}
+
+                <p>
+                    Найдено несколько совпадений.
+                    Необходима ручная проверка.
+                </p>
+
+                {% elif order.incomplete %}
+
+                <p>
+                    Недостаточно сведений для точного
+                    определения приказа в базе данных.
+                </p>
+
                 {% else %}
-                    — не найден в системе.
+
+                <p>
+                    Отменённый приказ не найден
+                    в базе данных.
+                </p>
+
                 {% endif %}
-            </p>
+
+                {% if order.source_quote %}
+
+                <details style="margin-top: 8px;">
+
+                    <summary style="cursor: pointer;">
+                        Основание утраты силы
+                    </summary>
+
+                    <p style="margin-top: 8px;">
+                        {{ order.source_quote }}
+                    </p>
+
+                </details>
+
+                {% endif %}
+
+            </div>
+
             {% endfor %}
+
         </div>
+
+        {% elif revocation %}
+
+        <div class="document-notice warning full" role="alert">
+
+            В документе указана отмена предыдущего приказа,
+            но его реквизиты не удалось определить автоматически.
+            Проверьте исходный документ или повторите извлечение данных.
+
+        </div>
+
         {% endif %}
+
 
         <div id="extraction-progress"
              class="document-notice info full"
@@ -339,4 +448,39 @@
     </div>
     {% endif %}
 </section>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+
+    function watchSource(fieldId, sourceId) {
+        const field = document.getElementById(fieldId);
+        const source = document.getElementById(sourceId);
+
+        if (!field || !source) {
+            return;
+        }
+
+        const originalValue = field.value;
+
+        function updateSource() {
+            source.hidden = field.value !== originalValue;
+        }
+
+        field.addEventListener("input", updateSource);
+        field.addEventListener("change", updateSource);
+    }
+
+    watchSource(
+        "{{ order_form.condition_level.id_for_label }}",
+        "level-source"
+    );
+
+    watchSource(
+        "{{ order_form.condition_details.id_for_label }}",
+        "details-source"
+    );
+
+});
+</script>
+
 {% endblock %}

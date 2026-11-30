@@ -210,7 +210,35 @@ def _save_extraction_preview(
     )
     metadata = dict(document.metadata or {})
     metadata["extraction_preview"] = preview
+    metadata["revoked_orders"] = [
+    item.model_dump(mode="json")
+    for item in result.revoked_orders
+    ]
+    document.metadata = metadata
+    level_pages = set()
+    details_pages = set()
 
+    for item in result.objects:
+        if (
+            item.condition_level_source_page
+            and item.condition_level == preview.get("condition_level")
+        ):
+            level_pages.add(item.condition_level_source_page)
+
+        if (
+            item.condition_details
+            and item.condition_details == preview.get("condition_details")
+        ):
+            details_pages.update(
+                page
+                for page in item.condition_details_source_pages
+                if page > 0
+            )
+
+    metadata["condition_sources"] = {
+        "level_pages": sorted(level_pages),
+        "details_pages": sorted(details_pages),
+    }
     metadata["extracted_obligations"] = [
     item.model_dump(mode="json")
     for item in result.objects

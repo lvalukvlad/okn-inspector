@@ -83,6 +83,16 @@ class ExtractionService:
         for item in result.objects:
             print(item.model_dump_json(indent=2))
 
+        print("\n===== ОТМЕНЁННЫЕ ПРИКАЗЫ =====")
+
+        for order in result.revoked_orders:
+            print(order.model_dump_json(indent=2))
+
+        print(
+            f"Найдено отменённых приказов: "
+            f"{len(result.revoked_orders)}"
+        )
+        
         print("===== КОНЕЦ ИЗВЛЕЧЕНИЯ =====\n")
 
         result.warnings.extend(warnings)

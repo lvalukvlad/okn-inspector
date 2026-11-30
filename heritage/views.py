@@ -16,6 +16,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from heritage.services.revocation import find_revoked_orders
 
 from heritage.forms import (
     ControlVisitForm,
@@ -485,7 +486,40 @@ def document_detail(request, pk):
     )
 
     revocation, read_error = _document_text_note(document)
+
+    registration_number = (
+        initial_data.get("registration_number") or ""
+    ).strip()
+
+    revoked_orders = find_revoked_orders(
+        document,
+        registration_number=registration_number,
+    )
+
     is_saved = document.obligations.exists()
+    metadata = document.metadata or {}
+
+    condition_sources = metadata.get(
+        "condition_sources", {}
+    )
+
+    extraction_preview = metadata.get(
+        "extraction_preview", {}
+    )
+
+    level_source_pages = (
+        condition_sources.get("level_pages", [])
+        if order_form["condition_level"].value()
+        == extraction_preview.get("condition_level")
+        else []
+    )
+
+    details_source_pages = (
+        condition_sources.get("details_pages", [])
+        if order_form["condition_details"].value()
+        == extraction_preview.get("condition_details")
+        else []
+    )
     return render(
         request,
         "heritage/document_detail.html",
@@ -498,9 +532,12 @@ def document_detail(request, pk):
             ).get("extracted_obligations", []),
 
             "order_form": order_form,
+            "level_source_pages": level_source_pages,
+            "details_source_pages": details_source_pages,
             "order_match": order_match,
             "revocation": revocation,
             "read_error": read_error,
+             "revoked_orders": revoked_orders,
         },
     )
 
