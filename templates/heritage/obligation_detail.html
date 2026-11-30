@@ -13,7 +13,9 @@
     </div>
     <div class="head-actions">
         <span class="badge legal-{{ obligation.legal_status }}">{{ obligation.legal_status_label }}</span>
-        <span class="badge {{ obligation.status }}">{{ obligation.get_status_display }}</span>
+        <span class="badge {{ obligation.execution_status }}">
+            {{ obligation.execution_status_label }}
+        </span>
         <span class="badge condition-{{ obligation.condition_level }}">{{ obligation.condition_label }}</span>
         {% if obligation.confidence_percent is not None %}
         <span class="badge outline">уверенность {{ obligation.confidence_percent }}%</span>
@@ -31,7 +33,7 @@
             <div class="panel-header">
                 <div>
                     <h2>Данные обязательства</h2>
-                    <p>Проверьте извлечённые поля и подтвердите запись</p>
+                    <p>Просматривайте и редактируйте сведения об обязательстве</p>
                 </div>
             </div>
             <div class="form-grid">
@@ -101,7 +103,15 @@
     </div>
 
     <div class="action-bar">
-        <span class="small muted">{% if obligation.status == "completed" %}Обязательство закрыто {{ obligation.completed_at|date:"d.m.Y H:i" }}.{% else %}Черновик не попадает в сводки, пока вы его не подтвердите.{% endif %}</span>
+        <span class="small muted">
+            {% if obligation.status == "completed" %}
+                Обязательство выполнено {{ obligation.completed_at|date:"d.m.Y H:i" }}.
+            {% elif obligation.execution_status == "overdue" %}
+                Срок выполнения обязательства истёк.
+            {% else %}
+                Обязательство находится в процессе выполнения.
+            {% endif %}
+        </span>
         <div class="actions">
             {% if obligation.status == "completed" %}
             <button class="button button-primary" type="submit" name="action" value="reopen">
@@ -111,10 +121,8 @@
             <button class="button button-primary" type="submit" name="action" value="complete">
                 {% include "includes/icon.html" with name="check" %}Выполнено
             </button>
-            <button class="button" type="submit" name="action" value="confirm">Подтвердить</button>
             {% endif %}
             <button class="button" type="submit" name="action" value="save">Сохранить</button>
-            <button class="button button-danger" type="submit" name="action" value="reject">Отклонить</button>
         </div>
     </div>
 </form>

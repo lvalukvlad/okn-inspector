@@ -58,7 +58,7 @@
             <div class="source-meta-row"><span>Срок</span><span>{{ selected.deadline|date:"d.m.Y" }}</span></div>
             <div class="source-meta-row"><span>Таймер</span><span class="timer-label timer-{{ selected.urgency }}">{{ selected.days_left_label }}</span></div>
             <div class="source-meta-row"><span>Светофор</span><span class="badge {{ selected.priority_bucket }}">{{ selected.priority_label }}</span></div>
-            <div class="source-meta-row"><span>Статус</span><span>{{ selected.get_status_display }}</span></div>
+            <div class="source-meta-row"><span>Статус</span><span>{{ selected.execution_status_label }}</span></div>
         </div>
         <div class="actions" style="margin-top: 14px;">
             <a class="button button-primary" href="{% url 'obligation_detail' selected.pk %}">Карточка</a>

@@ -525,17 +525,6 @@ p { margin: 0 0 12px; }
 .timer-critical, .timer-overdue { color: var(--bad); }
 .timer-none { color: var(--muted); }
 .timer-closed { color: var(--info); }
-.forecast { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.forecast-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 16%, transparent); }
-.forecast-favorable { color: var(--ok); }
-.forecast-favorable .forecast-dot { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
-.forecast-neutral { color: var(--warn); }
-.forecast-neutral .forecast-dot { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
-.forecast-unfavorable { color: #b5651d; }
-.forecast-unfavorable .forecast-dot { background: #c26a22; box-shadow: 0 0 0 3px rgba(194, 106, 34, 0.15); }
-.forecast-critical { color: var(--bad); }
-.forecast-critical .forecast-dot { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
-.forecast-unknown { color: var(--muted); }
 
 .recent-docs { display: flex; flex-direction: column; gap: 8px; }
 .doc-row {
@@ -637,7 +626,7 @@ td { font-size: 13px; }
 }
 .badge.draft, .badge.uploaded { background: var(--warn-soft); color: var(--warn); }
 .badge.confirmed, .badge.indexed, .badge.completed { background: var(--ok-soft); color: var(--ok); }
-.badge.edited { background: var(--info-soft); color: var(--info); }
+.badge.in_progress { background: var(--info-soft); color: var(--info); }
 .badge.rejected, .badge.failed { background: var(--bad-soft); color: var(--bad); }
 .badge.processing { background: var(--info-soft); color: var(--info); }
 .badge.outline { background: transparent; border: 1px solid var(--border-strong); color: var(--muted); }

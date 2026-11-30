@@ -126,14 +126,14 @@ class ObligationEditForm(forms.ModelForm):
 class ObligationFilterForm(forms.Form):
     q = forms.CharField(required=False, label="Поиск")
     status = forms.ChoiceField(
-    label="Статус исполнения",
-    required=False,
-    choices=[
-        ("", "Все статусы"),
-        ("in_progress", "В процессе"),
-        ("completed", "Выполнено"),
-        ("overdue", "Срок истёк"),
-    ],
+        label="Статус исполнения",
+        required=False,
+        choices=[
+            ("", "Все статусы"),
+            ("in_progress", "В процессе"),
+            ("completed", "Выполнено"),
+            ("overdue", "Просрочено"),
+        ],
     )
     priority = forms.ChoiceField(
         required=False,
@@ -143,6 +143,7 @@ class ObligationFilterForm(forms.Form):
             ("overdue", "Просрочено"),
             ("critical", "До 20 дней"),
             ("warning", "21–30 дней"),
+            ("planned", "Более 30 дней"),
             ("none", "Без срока"),
         ],
     )
@@ -151,22 +152,7 @@ class ObligationFilterForm(forms.Form):
         label="Состояние",
         choices=[("", "Любое"), *Obligation._meta.get_field("condition_level").choices],
     )
-    forecast = forms.ChoiceField(
-        required=False,
-        label="Прогноз",
-        choices=[("", "Любой"), *Obligation._meta.get_field("forecast").choices],
-    )
     kind = forms.CharField(required=False, label="Вид объекта")
-    show = forms.ChoiceField(
-        required=False,
-        label="Показывать",
-        choices=[
-            ("active", "Только активные"),
-            ("all", "Все"),
-            ("closed", "Закрытые"),
-        ],
-        initial="active",
-    )
     region = forms.CharField(required=False, label="Регион")
     object_type = forms.CharField(required=False, label="Тип объекта")
     deadline_from = forms.DateField(
@@ -249,6 +235,24 @@ class OrderSaveForm(forms.Form):
         label="Дата приказа",
         widget=_DateInput(),
     )
+    condition_level = forms.ChoiceField(
+        label="Состояние объекта",
+        choices=ConditionLevel.choices,
+        required=False,
+        initial=ConditionLevel.UNKNOWN,
+    )
+
+    condition_details = forms.CharField(
+        label="Описание состояния объекта",
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 2}),
+    )
+
+    def clean_condition_level(self):
+        return (
+            self.cleaned_data.get("condition_level")
+            or ConditionLevel.UNKNOWN
+        )
 
     project_works_raw = forms.CharField(
         required=False,
@@ -339,7 +343,7 @@ class OrderSaveForm(forms.Form):
 class MapFilterForm(forms.Form):
     region = forms.CharField(required=False, label="Регион")
     object_type = forms.CharField(required=False, label="Тип объекта")
-    forecast = forms.ChoiceField(
+    priority = forms.ChoiceField(
         required=False,
         label="Срок",
         choices=[

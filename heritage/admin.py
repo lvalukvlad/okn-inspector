@@ -7,7 +7,7 @@ import csv
 from django.contrib import admin, messages
 from django.http import HttpResponse
 from django.utils import timezone
-
+from heritage.services.notices import sync_staff_notices
 from .models import (
     Document,
     ExtractionRun,
@@ -66,17 +66,15 @@ class ObligationAdmin(admin.ModelAdmin):
         "requirement_type",
         "priority",
         "condition_level",
-        "forecast",
         "deadline",
         "valid_until",
-        "status",
+        "execution_status",
         "confidence",
     )
     list_filter = (
         "status",
         "legal_status",
         "condition_level",
-        "forecast",
         "deadline",
         "object__region",
         "object__object_type",
@@ -95,9 +93,6 @@ class ObligationAdmin(admin.ModelAdmin):
     date_hierarchy = "deadline"
     readonly_fields = (
         "id",
-        "forecast",
-        "forecast_reason",
-        "forecast_updated_at",
         "completed_at",
         "completed_by",
         "created_at",
@@ -105,11 +100,8 @@ class ObligationAdmin(admin.ModelAdmin):
     )
     inlines = [WorkItemInline]
     actions = [
-        "confirm_selected",
         "complete_selected",
         "reopen_selected",
-        "reject_selected",
-        "refresh_forecasts",
         "export_csv",
     ]
 
@@ -117,73 +109,39 @@ class ObligationAdmin(admin.ModelAdmin):
     def priority(self, obj):
         return obj.priority_label
 
-    def _refresh_queryset(self, queryset):
-        from .services.forecast import refresh_forecast
-
-        for obligation in queryset:
-            refresh_forecast(obligation)
-
-    @admin.action(description="Подтвердить выбранные обязательства")
-    def confirm_selected(self, request, queryset):
-        updated = queryset.update(
-            status=ObligationStatus.CONFIRMED,
-            completed_at=None,
-            completed_by=None,
-            updated_at=timezone.now(),
-        )
-        self._refresh_queryset(queryset)
-        self.message_user(request, f"Подтверждено: {updated}", messages.SUCCESS)
+    @admin.display(description="Статус исполнения")
+    def execution_status(self, obj):
+        return obj.execution_status_label
 
     @admin.action(description="Отметить выбранные выполненными")
     def complete_selected(self, request, queryset):
-        updated = queryset.update(
+        updated = queryset.filter(
+            status=ObligationStatus.IN_PROGRESS
+        ).update(
             status=ObligationStatus.COMPLETED,
             completed_at=timezone.now(),
             completed_by=request.user,
             updated_at=timezone.now(),
         )
-        self._refresh_queryset(queryset)
+        sync_staff_notices()
         self.message_user(request, f"Выполнено: {updated}", messages.SUCCESS)
 
     @admin.action(description="Вернуть выбранные в работу")
     def reopen_selected(self, request, queryset):
-        updated = queryset.update(
-            status=ObligationStatus.CONFIRMED,
+        updated = queryset.filter(
+            status=ObligationStatus.COMPLETED
+        ).update(
+            status=ObligationStatus.IN_PROGRESS,
             completed_at=None,
             completed_by=None,
             updated_at=timezone.now(),
         )
-        self._refresh_queryset(queryset)
-        self.message_user(request, f"Возвращено в работу: {updated}", messages.INFO)
-
-    @admin.action(description="Отклонить выбранные обязательства")
-    def reject_selected(self, request, queryset):
-        updated = queryset.update(
-            status=ObligationStatus.REJECTED,
-            completed_at=None,
-            completed_by=None,
-            updated_at=timezone.now(),
-        )
-        self._refresh_queryset(queryset)
-        self.message_user(request, f"Отклонено: {updated}", messages.WARNING)
-
-    @admin.action(description="Пересчитать прогноз выбранных")
-    def refresh_forecasts(self, request, queryset):
-        from .services.forecast import refresh_forecast
-
-        for obligation in queryset:
-            refresh_forecast(obligation)
+        sync_staff_notices()
         self.message_user(
             request,
-            f"Прогноз пересчитан: {queryset.count()}",
-            messages.SUCCESS,
+            f"Возвращено в работу: {updated}",
+            messages.INFO,
         )
-
-    def save_model(self, request, obj, form, change):
-        super().save_model(request, obj, form, change)
-        from .services.forecast import refresh_forecast
-
-        refresh_forecast(obj)
 
     @admin.action(description="Экспорт выбранных в CSV")
     def export_csv(self, request, queryset):
@@ -214,7 +172,7 @@ class ObligationAdmin(admin.ModelAdmin):
                     obligation.object.object_type,
                     obligation.requirement_type,
                     obligation.deadline or "",
-                    obligation.get_status_display(),
+                    obligation.execution_status_label,
                     obligation.responsible_party,
                     obligation.source_page or "",
                     obligation.source_quote,

@@ -20,6 +20,7 @@ from heritage.models import (
     LegalStatus,
     Obligation,
     ObligationStatus,
+    ConditionLevel,
     is_no_need,
 )
 
@@ -189,7 +190,7 @@ def apply_legal_status(obligation: Obligation, today: date | None = None) -> Non
     today = today or timezone.localdate()
     if obligation.issued_date:
         obligation.valid_until = add_years(obligation.issued_date)
-    if obligation.legal_status in {LegalStatus.SUPERSEDED, LegalStatus.VOIDED}:
+    if obligation.legal_status == LegalStatus.VOIDED:
         return
     if obligation.valid_until and obligation.valid_until < today:
         obligation.legal_status = LegalStatus.EXPIRED
@@ -241,7 +242,7 @@ def sync_deadline_from_works(obligation: Obligation) -> None:
         obligation.deadline_raw = NO_NEED_TEXT
 
 
-def match_order(registration_number: str, order_number: str) -> OrderMatch:
+def match_order(registration_number: str, order_number: str, issued_date: date | None = None,) -> OrderMatch:
     reg = (registration_number or "").strip()
     number = (order_number or "").strip()
     if not reg:
@@ -253,11 +254,16 @@ def match_order(registration_number: str, order_number: str) -> OrderMatch:
     )
     if heritage_object is None:
         return OrderMatch(mode="new")
+
     same = None
     if number:
         same = (
-            heritage_object.obligations.filter(order_number__iexact=number)
-            .order_by("-issued_date", "-created_at")
+            heritage_object.obligations
+            .filter(
+                order_number__iexact=number,
+                issued_date=issued_date,
+            )
+            .order_by("-created_at")
             .first()
         )
     if same is not None:
@@ -306,6 +312,16 @@ def _fill_obligation(obligation: Obligation, data: dict) -> Obligation:
     obligation.issued_date = parse_date(data.get("issued_date"))
     obligation.project_works_raw = project_raw
     obligation.project_works_date = project_date
+    if "condition_level" in data:
+        obligation.condition_level = (
+            data.get("condition_level")
+            or ConditionLevel.UNKNOWN
+        )
+
+    if "condition_details" in data:
+        obligation.condition_details = (
+            data.get("condition_details") or ""
+        ).strip()
     obligation.production_works_raw = production_raw
     obligation.production_works_date = production_date
     if data.get("authority"):
@@ -349,49 +365,99 @@ def _object_for_save(match: OrderMatch, data: dict) -> HeritageObject:
 
 
 @transaction.atomic
-def save_order(document: Document, data: dict, *, as_new: bool) -> Obligation:
+def save_order(
+    document: Document,
+    data: dict,
+    *,
+    as_new: bool,
+) -> Obligation:
     reg = (data.get("registration_number") or "").strip()
     number = (data.get("order_number") or "").strip()
-    match = match_order(reg, number)
+
+    issued_date = parse_date(data.get("issued_date"))
+
+    match = match_order(reg, number, issued_date)
+
     if not as_new and match.mode == "branch":
         raise OrderConflict(
             "На этот регистрационный номер уже есть другой приказ. "
             "Нажмите «Сохранить как новый».",
             match,
         )
-    if not as_new and match.mode == "update" and match.obligation is not None:
+
+    # Обновление существующего обязательства
+    if (
+        match.mode == "update"
+        and match.obligation is not None
+    ):
         obligation = match.obligation
-        document.obligations.exclude(pk=obligation.pk).filter(
-            status=ObligationStatus.DRAFT
-        ).delete()
+
         obligation.document = document
-        obligation.object = _fill_object(match.heritage_object, data)
+        obligation.object = _fill_object(
+            match.heritage_object,
+            data,
+        )
+
         _fill_obligation(obligation, data)
-        if obligation.status == ObligationStatus.DRAFT:
-            obligation.status = ObligationStatus.CONFIRMED
+
         obligation.save()
+
         return obligation
 
+    # Создание нового обязательства
     heritage_object = _object_for_save(match, data)
-    obligation = (
-        document.obligations.filter(status=ObligationStatus.DRAFT)
-        .order_by("-created_at")
-        .first()
+
+    obligation = Obligation(
+        document=document,
+        object=heritage_object,
+        status=ObligationStatus.IN_PROGRESS,
     )
-    if obligation is None or (as_new and obligation.order_number and obligation.order_number != number):
-        obligation = Obligation(document=document, object=heritage_object, status=ObligationStatus.CONFIRMED)
-    obligation.document = document
-    obligation.object = heritage_object
-    if obligation.status == ObligationStatus.DRAFT:
-        obligation.status = ObligationStatus.CONFIRMED
+
     _fill_obligation(obligation, data)
+
     obligation.save()
-    if as_new and reg:
-        (
-            heritage_object.obligations.exclude(pk=obligation.pk)
-            .filter(legal_status=LegalStatus.ACTIVE)
-            .update(legal_status=LegalStatus.SUPERSEDED)
+
+
+    # Определение актуальности приказов
+    if as_new and reg and obligation.issued_date:
+        newer = (
+            heritage_object.obligations
+            .exclude(pk=obligation.pk)
+            .filter(
+                legal_status=LegalStatus.ACTIVE,
+                issued_date__gt=obligation.issued_date,
+            )
+            .order_by("-issued_date")
+            .first()
         )
+
+        if newer is not None:
+            void_obligation(
+                obligation,
+                newer.issued_date,
+                f"Заменён приказом №{newer.order_number} "
+                f"от {newer.issued_date:%d.%m.%Y}",
+            )
+
+        elif obligation.legal_status == LegalStatus.ACTIVE:
+            (
+                heritage_object.obligations
+                .exclude(pk=obligation.pk)
+                .filter(
+                    legal_status=LegalStatus.ACTIVE,
+                    issued_date__lt=obligation.issued_date,
+                )
+                .update(
+                    legal_status=LegalStatus.VOIDED,
+                    voided_on=obligation.issued_date,
+                    void_reason=(
+                        f"Заменён приказом №{obligation.order_number} "
+                        f"от {obligation.issued_date:%d.%m.%Y}"
+                    ),
+                    updated_at=timezone.now(),
+                )
+            )
+
     return obligation
 
 
@@ -435,8 +501,21 @@ def _mark_corpus_status(today: date) -> tuple[int, int]:
         canonical = newest.object
         for old in items[:-1]:
             old.object = canonical
-            old.legal_status = LegalStatus.SUPERSEDED
-            old.save(update_fields=["object", "legal_status", "updated_at"])
+            old.save(update_fields=["object", "updated_at"])
+
+            if (
+                old.legal_status == LegalStatus.ACTIVE
+                and newest.legal_status == LegalStatus.ACTIVE
+                and old.issued_date
+                and newest.issued_date
+                and old.issued_date < newest.issued_date
+            ):
+                void_obligation(
+                    old,
+                    newest.issued_date,
+                    f"Заменён приказом №{newest.order_number} "
+                    f"от {newest.issued_date:%d.%m.%Y}",
+                )
         apply_legal_status(newest, today)
         newest.save(update_fields=["valid_until", "legal_status", "updated_at"])
     HeritageObject.objects.filter(metadata__source="igokn", obligations__isnull=True).delete()
@@ -446,7 +525,7 @@ def _mark_corpus_status(today: date) -> tuple[int, int]:
     ).count()
     superseded = Obligation.objects.filter(
         document__doc_id__startswith="igokn-",
-        legal_status=LegalStatus.SUPERSEDED,
+        legal_status=LegalStatus.VOIDED,
     ).count()
     return expired, superseded
 
@@ -529,12 +608,11 @@ def _import_flash_row(row: dict[str, str], stats: dict[str, int]) -> None:
             obligation = Obligation(
                 document=document,
                 object=heritage_object,
-                status=ObligationStatus.CONFIRMED,
+                status=ObligationStatus.IN_PROGRESS,
             )
         else:
             obligation = existing
             obligation.object = heritage_object
-        obligation.status = ObligationStatus.CONFIRMED
         number = identity["order_number"] or (existing.order_number if existing else "")
         _fill_obligation(
             obligation,
@@ -648,7 +726,7 @@ def import_manifest(
                     obligation = Obligation(
                         document=document,
                         object=heritage_object,
-                        status=ObligationStatus.CONFIRMED,
+                        status=ObligationStatus.IN_PROGRESS,
                     )
                     stats["created"] += 1
                 else:
@@ -656,7 +734,6 @@ def import_manifest(
                     obligation.object = heritage_object
                     stats["updated"] += 1
                 obligation.published_date = published
-                obligation.status = ObligationStatus.CONFIRMED
                 _fill_obligation(obligation, values)
                 obligation.save()
                 from heritage.services.order_text import apply_order_text

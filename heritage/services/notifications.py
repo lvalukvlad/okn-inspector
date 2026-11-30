@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from heritage.models import (
     ACTIVE_OBLIGATION_STATUSES,
+    LegalStatus,
     Notification,
     NotificationChannel,
     Obligation,
@@ -74,9 +75,7 @@ def reminder_text(obligation: Obligation, threshold: str) -> str:
         f"ОКН.Инспектор: {obligation.object.name}\n"
         f"{obligation.requirement_type or 'требование'}\n"
         f"Срок: {deadline}. {obligation.days_left_label}.\n"
-        f"Прогноз: {obligation.forecast_label}. {obligation.forecast_reason}\n"
         f"Порог: {threshold_label(threshold)}.\n"
-        "Оценка по правилам инспектора, не статистическая модель."
     )
 
 
@@ -196,6 +195,7 @@ def send_due_reminders() -> ReminderResult:
 
     obligations = Obligation.objects.filter(
         status__in=ACTIVE_OBLIGATION_STATUSES,
+        legal_status=LegalStatus.ACTIVE,
         deadline__isnull=False,
     ).select_related("object")
     for obligation in obligations:

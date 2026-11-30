@@ -1,4 +1,4 @@
-"""python manage.py generate_summary [--status confirmed|draft|all]"""
+"""python manage.py generate_summary [--status in_progress|completed|all]"""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ class Command(BaseCommand):
     help = "Сформировать Markdown-сводку из PostgreSQL"
 
     def add_arguments(self, parser):
-        parser.add_argument("--status", default=ObligationStatus.CONFIRMED)
+        parser.add_argument("--status", default=ObligationStatus.IN_PROGRESS)
         parser.add_argument("--output", default=None)
 
     def handle(self, *args, **options):

@@ -18,7 +18,7 @@
 <form method="get" class="filters filters-map">
     <p><label><span>Регион</span><input type="text" name="region" value="{{ form.region.value|default:'' }}" placeholder="Великий Новгород" list="map-regions"></label></p>
     <p><label><span>Тип объекта</span><input type="text" name="object_type" value="{{ form.object_type.value|default:'' }}" placeholder="церковь" list="map-types"></label></p>
-    <p><label><span>Срок</span>{{ form.forecast }}</label></p>
+    <p><label><span>Срок</span>{{ form.priority }}</label></p>
     <p class="gap8">
         <button class="button button-primary" type="submit">{% include "includes/icon.html" with name="filter" %}Применить</button>
         <a class="button button-ghost" href="{% url 'map' %}">Сброс</a>

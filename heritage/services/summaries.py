@@ -7,8 +7,12 @@ from datetime import date
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from heritage.models import Obligation, ObligationStatus, Summary
-
+from heritage.models import (
+    LegalStatus,
+    Obligation,
+    ObligationStatus,
+    Summary,
+)
 
 def _format_deadline(deadline: date | None, raw: str) -> str:
     if deadline:
@@ -23,7 +27,13 @@ def build_summary_markdown(
 ) -> str:
     today = timezone.localdate()
     rows = list(queryset)
-    overdue = sum(1 for item in rows if item.deadline and item.deadline < today)
+    overdue = sum(
+        1 for item in rows
+        if item.is_active
+        and item.legal_status == LegalStatus.ACTIVE
+        and item.deadline
+        and item.deadline < today
+    )
 
     lines = [
         f"# {title}",
@@ -32,21 +42,20 @@ def build_summary_markdown(
         f"Всего обязательств: {len(rows)}",
         f"Просрочено: {overdue}",
         "",
-        "| Объект | Состояние | Требование | Срок | Прогноз | Статус | Документ |",
+        "| Объект | Состояние | Требование | Срок | Статус | Документ |",
         "|---|---|---|---|---|---|---|",
     ]
     for item in rows:
         lines.append(
             (
                 "| {object} | {condition} | {requirement} | {deadline} | "
-                "{forecast} | {status} | {doc} |"
+                "{status} | {doc} |"
             ).format(
                 object=item.object.name.replace("|", "\\|"),
                 condition=item.condition_label,
                 requirement=(item.requirement_type or "—").replace("|", "\\|"),
                 deadline=_format_deadline(item.deadline, item.deadline_raw),
-                forecast=item.forecast_label,
-                status=item.get_status_display(),
+                status=item.execution_status_label,
                 doc=item.document.doc_id,
             )
         )
@@ -58,7 +67,7 @@ def build_summary_markdown(
 
 def generate_summary(
     *,
-    status: str | None = ObligationStatus.CONFIRMED,
+    status: str | None = ObligationStatus.IN_PROGRESS,
     user=None,
     limit: int = 1000,
     queryset: QuerySet[Obligation] | None = None,
@@ -71,10 +80,10 @@ def generate_summary(
             queryset = queryset.filter(status=status)
         if title is None:
             title = "Сводка по охранным обязательствам"
-            if status == ObligationStatus.CONFIRMED:
-                title += " (подтверждённые)"
-            elif status == ObligationStatus.DRAFT:
-                title += " (черновики)"
+            if status == ObligationStatus.IN_PROGRESS:
+                title += " (невыполненные)"
+            elif status == ObligationStatus.COMPLETED:
+                title += " (выполненные)"
         stored_filter = {"status": status or "all", "limit": limit}
     else:
         if title is None:

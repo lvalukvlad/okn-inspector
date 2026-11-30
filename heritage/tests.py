@@ -18,10 +18,8 @@ from django.utils import timezone
 from heritage.demo_catalog import DEMO_OBJECTS
 from heritage.models import (
     NO_NEED_TEXT,
-    ConditionLevel,
     Document,
     DocumentStatus,
-    Forecast,
     HeritageObject,
     LegalStatus,
     Notification,
@@ -45,7 +43,6 @@ from heritage.services.orders import (
     parse_order_title,
 )
 from okn_core.io import mentions_revocation
-from heritage.services.forecast import refresh_forecast
 from okn_core.errors import LLMError
 
 
@@ -71,8 +68,8 @@ class BaseViewTest(TestCase):
             object=self.heritage_object,
             document=self.document,
             requirement_type="реставрация",
-            deadline="2026-12-31",
-            status=ObligationStatus.DRAFT,
+            deadline=timezone.localdate() + timedelta(days=60),
+            status=ObligationStatus.IN_PROGRESS,
             source_page=1,
             source_quote="Реставрация фасада",
         )
@@ -96,9 +93,20 @@ class AuthTests(BaseViewTest):
         response = self.client.get(reverse("dashboard"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Обзор")
-        self.assertContains(response, "priority=overdue")
+        self.assertEqual(response.context["objects_count"], 1)
+        self.assertEqual(response.context["obligations_count"], 1)
         self.assertNotContains(response, "Наследие под контролем")
         self.assertNotContains(response, "чанков")
+
+    def test_dashboard_excludes_unsaved_objects(self):
+        HeritageObject.objects.create(
+            name="Неподтверждённый объект"
+        )
+
+        response = self.client.get(reverse("dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["objects_count"], 1)
 
 
 class ObligationViewTests(BaseViewTest):
@@ -121,16 +129,7 @@ class ObligationViewTests(BaseViewTest):
         self.assertContains(response, "Церковь Спаса")
         self.assertNotContains(response, "Псковская область")
 
-    def test_confirm_action(self):
-        response = self.client.post(
-            reverse("obligation_detail", args=[self.obligation.pk]),
-            {"action": "confirm"},
-        )
-        self.assertEqual(response.status_code, 302)
-        self.obligation.refresh_from_db()
-        self.assertEqual(self.obligation.status, ObligationStatus.CONFIRMED)
-
-    def test_edit_action_sets_edited_status(self):
+    def test_edit_action_preserves_status(self):
         response = self.client.post(
             reverse("obligation_detail", args=[self.obligation.pk]),
             {
@@ -139,35 +138,68 @@ class ObligationViewTests(BaseViewTest):
                 "source_quote": "Новая цитата",
             },
         )
+
         self.assertEqual(response.status_code, 302)
         self.obligation.refresh_from_db()
-        self.assertEqual(self.obligation.status, ObligationStatus.EDITED)
-        self.assertEqual(self.obligation.requirement_type, "ремонт")
+
+        self.assertEqual(
+            self.obligation.status,
+            ObligationStatus.IN_PROGRESS,
+        )
+        self.assertEqual(
+            self.obligation.requirement_type,
+            "ремонт",
+        )
+        self.assertEqual(
+            self.obligation.source_quote,
+            "Новая цитата",
+        )
 
 
 class DocumentViewTests(BaseViewTest):
-    def test_documents_follow_order_date_descending(self):
+    def test_documents_follow_upload_date_descending(self):
         older = Document.objects.create(doc_id="old-order", filename="old.pdf")
         newer = Document.objects.create(doc_id="new-order", filename="new.pdf")
         Obligation.objects.create(
             object=self.heritage_object,
             document=older,
-            issued_date=date(2022, 3, 1),
-            status=ObligationStatus.CONFIRMED,
+            issued_date=date(2026, 6, 1),
+            status=ObligationStatus.IN_PROGRESS,
         )
         Obligation.objects.create(
             object=self.heritage_object,
             document=newer,
-            issued_date=date(2026, 6, 1),
-            status=ObligationStatus.CONFIRMED,
+            issued_date=date(2022, 3, 1),
+            status=ObligationStatus.IN_PROGRESS,
+        )
+        unsaved = Document.objects.create(
+            doc_id="unsaved",
+            filename="unsaved.pdf",
+        )
+
+        now = timezone.now()
+
+        Document.objects.filter(pk=self.document.pk).update(
+            uploaded_at=now - timedelta(days=3)
+        )
+        Document.objects.filter(pk=older.pk).update(
+            uploaded_at=now - timedelta(days=2)
+        )
+        Document.objects.filter(pk=newer.pk).update(
+            uploaded_at=now - timedelta(days=1)
+        )
+        Document.objects.filter(pk=unsaved.pk).update(
+            uploaded_at=now
         )
         response = self.client.get(reverse("document_list"))
         ids = [item.doc_id for item in response.context["documents"]]
+        self.assertEqual(ids[0], "unsaved")
         self.assertLess(ids.index("new-order"), ids.index("old-order"))
         self.assertLess(ids.index("old-order"), ids.index("doc-1"))
 
     @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-    def test_upload_document(self):
+    @patch("heritage.views.extract_order_preview")
+    def test_upload_document(self, mock_extract):
         upload = SimpleUploadedFile(
             "obligation.pdf",
             b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF",
@@ -178,7 +210,11 @@ class DocumentViewTests(BaseViewTest):
             {"file": upload, "document_type": "охранное_обязательство"},
         )
         self.assertEqual(response.status_code, 302)
-        self.assertTrue(Document.objects.filter(filename="obligation.pdf").exists())
+        document = Document.objects.get(filename="obligation.pdf")
+        mock_extract.assert_called_once()
+        self.assertEqual(mock_extract.call_args.args[0].pk, document.pk)
+        self.assertFalse(document.obligations.exists())
+        self.assertEqual(HeritageObject.objects.count(), 1)
 
     @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
     def test_upload_rejects_non_pdf(self):
@@ -192,16 +228,50 @@ class DocumentViewTests(BaseViewTest):
         self.assertContains(response, "Нужен файл PDF")
         self.assertFalse(Document.objects.filter(filename="obligation.txt").exists())
 
-    @patch("heritage.views.ingest_document")
-    def test_process_document(self, mock_ingest):
-        mock_ingest.return_value = SimpleNamespace(chunks=7, obligations=2)
+    @patch("heritage.views.extract_order_preview")
+    def test_process_document(self, mock_extract):
+        document = Document.objects.create(doc_id="pending", filename="pending.pdf")
+        response = self.client.post(
+            reverse("document_detail", args=[document.pk]),
+            {"action": "process"},
+        )
+        self.assertEqual(response.status_code, 302)
+        mock_extract.assert_called_once()
+        self.assertEqual(mock_extract.call_args.args[0].pk, document.pk)
+        self.assertFalse(document.obligations.exists())
+
+    @patch("heritage.views.extract_order_preview")
+    def test_saved_document_cannot_be_processed_again(self, mock_extract):
         response = self.client.post(
             reverse("document_detail", args=[self.document.pk]),
-            {"action": "process", "extract": "1"},
+            {"action": "process"},
+        )
+        self.assertEqual(response.status_code, 302)
+        mock_extract.assert_not_called()
+
+    @patch("heritage.views.ingest_document")
+    def test_reindex_does_not_extract(self, mock_ingest):
+        mock_ingest.return_value = SimpleNamespace(chunks=7, obligations=0)
+        response = self.client.post(
+            reverse("document_detail", args=[self.document.pk]),
+            {"action": "reindex"},
         )
         self.assertEqual(response.status_code, 302)
         mock_ingest.assert_called_once()
-        self.assertFalse(mock_ingest.call_args.kwargs.get("extract", True))
+        self.assertFalse(mock_ingest.call_args.kwargs["extract"])
+
+    def test_preview_persists_without_registry_entry(self):
+        document = Document.objects.create(
+            doc_id="preview", filename="preview.pdf",
+            metadata={"extraction_preview": {"object_name": "Новый объект"}},
+        )
+        for _ in range(2):
+            response = self.client.get(reverse("document_detail", args=[document.pk]))
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(response.context["is_saved"])
+            self.assertEqual(response.context["order_form"].initial["object_name"], "Новый объект")
+        self.assertFalse(document.obligations.exists())
+        self.assertFalse(HeritageObject.objects.filter(name="Новый объект").exists())
 
 
 class ChatViewTests(BaseViewTest):
@@ -234,7 +304,7 @@ class PriorityTests(BaseViewTest):
         self.today = timezone.localdate()
         self.doc = self.document
 
-    def make_obligation(self, name, deadline, status=ObligationStatus.CONFIRMED):
+    def make_obligation(self, name, deadline, status=ObligationStatus.IN_PROGRESS):
         obj = HeritageObject.objects.create(name=name, region="Новгородская область")
         return Obligation.objects.create(
             object=obj,
@@ -247,7 +317,7 @@ class PriorityTests(BaseViewTest):
     def test_obligation_list_orders_by_urgency(self):
         self.make_obligation("Просроченный", self.today - timedelta(days=3))
         self.make_obligation("Критичный", self.today + timedelta(days=2))
-        self.make_obligation("Скоро", self.today + timedelta(days=20))
+        self.make_obligation("Скоро", self.today + timedelta(days=25))
         self.make_obligation("В плане", self.today + timedelta(days=90))
         self.make_obligation("Без срока", None)
         self.make_obligation(
@@ -264,17 +334,17 @@ class PriorityTests(BaseViewTest):
         assert names.index("Критичный") < names.index("Скоро")
         assert names.index("Скоро") < names.index("В плане")
         assert names.index("В плане") < names.index("Без срока")
-        assert "Выполненный" not in names
+        assert names.index("Без срока") < names.index("Выполненный")
 
-    def test_closed_filter_shows_completed(self):
+    def test_completed_filter_shows_completed(self):
         self.make_obligation(
             "Выполненный",
             self.today - timedelta(days=10),
             status=ObligationStatus.COMPLETED,
         )
-        response = self.client.get(reverse("obligation_list"), {"show": "closed"})
+        response = self.client.get(reverse("obligation_list"), {"status": "completed"})
         names = [item.object.name for item in response.context["page"].object_list]
-        assert "Выполненный" in names
+        self.assertEqual(names, ["Выполненный"])
 
     def test_object_list_orders_by_priority(self):
         self.make_obligation("Объект с просрочкой", self.today - timedelta(days=2))
@@ -326,9 +396,16 @@ class PriorityTests(BaseViewTest):
         self.assertIsNotNone(target.completed_at)
         self.assertEqual(target.completed_by, self.user)
 
-        response = self.client.get(reverse("obligation_list"))
+        response = self.client.get(reverse("obligation_list"), {"status": "in_progress"})
         names = [item.object.name for item in response.context["page"].object_list]
         self.assertNotIn("Закрываемый", names)
+        response = self.client.get(reverse("obligation_list"), {"status": "completed"})
+        self.assertIn("Закрываемый", [item.object.name for item in response.context["page"].object_list])
+        response = self.client.post(reverse("obligation_detail", args=[target.pk]), {"action": "reopen"})
+        self.assertEqual(response.status_code, 302)
+        target.refresh_from_db()
+        self.assertEqual(target.status, ObligationStatus.IN_PROGRESS)
+        self.assertIsNone(target.completed_at)
 
     def test_dashboard_attention_includes_overdue(self):
         self.make_obligation("Просроченный", self.today - timedelta(days=1))
@@ -336,62 +413,17 @@ class PriorityTests(BaseViewTest):
         names = [item.object.name for item in response.context["attention"]]
         self.assertIn("Просроченный", names)
 
-
-class ForecastTests(BaseViewTest):
-    def setUp(self):
-        super().setUp()
-        self.today = timezone.localdate()
-
-    def test_overdue_is_critical(self):
-        self.obligation.deadline = self.today - timedelta(days=3)
-        refresh_forecast(self.obligation)
-        self.assertEqual(self.obligation.forecast, Forecast.CRITICAL)
-        self.assertIn("Просрочено", self.obligation.forecast_reason)
-
-    def test_emergency_far_deadline_is_critical(self):
-        self.obligation.deadline = self.today + timedelta(days=300)
-        self.obligation.condition_level = ConditionLevel.EMERGENCY
-        refresh_forecast(self.obligation)
-        self.assertEqual(self.obligation.forecast, Forecast.CRITICAL)
-        self.assertIn("Аварийное", self.obligation.forecast_reason)
-
-    def test_unsatisfactory_near_deadline_is_unfavorable(self):
-        self.obligation.deadline = self.today + timedelta(days=20)
-        self.obligation.condition_level = ConditionLevel.UNSATISFACTORY
-        refresh_forecast(self.obligation)
-        self.assertEqual(self.obligation.forecast, Forecast.UNFAVORABLE)
-
-    def test_good_long_deadline_is_favorable(self):
-        self.obligation.deadline = self.today + timedelta(days=120)
-        self.obligation.condition_level = ConditionLevel.GOOD
-        refresh_forecast(self.obligation)
-        self.assertEqual(self.obligation.forecast, Forecast.FAVORABLE)
-
+class DeadlineTests(BaseViewTest):
     def test_raw_deadline_is_displayed(self):
         self.obligation.deadline = None
         self.obligation.deadline_raw = "3–5 лет"
-        self.obligation.condition_level = ConditionLevel.UNSATISFACTORY
-        refresh_forecast(self.obligation)
         self.assertEqual(self.obligation.deadline_label, "3–5 лет")
-        self.assertEqual(self.obligation.forecast, Forecast.UNFAVORABLE)
-
-    def test_forecast_filter(self):
-        self.obligation.forecast = Forecast.CRITICAL
-        self.obligation.save(update_fields=["forecast"])
-        response = self.client.get(reverse("obligation_list"), {"forecast": "critical"})
-        names = [item.object.name for item in response.context["page"].object_list]
-        self.assertIn("Церковь Спаса", names)
-
-        response = self.client.get(reverse("obligation_list"), {"forecast": "favorable"})
-        names = [item.object.name for item in response.context["page"].object_list]
-        self.assertNotIn("Церковь Спаса", names)
-
 
 class SummaryTests(BaseViewTest):
     def test_generate_summary(self):
-        self.obligation.status = ObligationStatus.CONFIRMED
+        self.obligation.status = ObligationStatus.IN_PROGRESS
         self.obligation.save(update_fields=["status"])
-        response = self.client.post(reverse("summary_list"), {"status": "confirmed"})
+        response = self.client.post(reverse("summary_list"), {"status": "in_progress"})
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Summary.objects.count(), 1)
         summary = Summary.objects.first()
@@ -407,13 +439,17 @@ class SummaryTests(BaseViewTest):
             object=other,
             document=self.document,
             requirement_type="ремонт",
-            status=ObligationStatus.CONFIRMED,
+            status=ObligationStatus.IN_PROGRESS,
         )
         response = self.client.post(
             reverse("summary_from_filter"),
-            {"region": "Новгородская область", "show": "all"},
+            {"region": "Новгородская область", "status": ""},
         )
-        self.assertEqual(response.status_code, 302)
+        self.assertRedirects(
+            response,
+            reverse("summary_list"),
+            fetch_redirect_response=False,
+        )
         summary = Summary.objects.latest("created_at")
         self.assertIn("Церковь Спаса", summary.content_md)
         self.assertNotIn("Дом на отшибе", summary.content_md)
@@ -475,7 +511,7 @@ class ReminderTests(BaseViewTest):
     def test_due_reminder_is_sent_once(self):
         today = timezone.localdate()
         self.obligation.deadline = today + timedelta(days=100)
-        self.obligation.status = ObligationStatus.CONFIRMED
+        self.obligation.status = ObligationStatus.IN_PROGRESS
         self.obligation.save(update_fields=["deadline", "status"])
         target_object = HeritageObject.objects.create(
             name="Порог 30",
@@ -487,7 +523,7 @@ class ReminderTests(BaseViewTest):
             document=self.document,
             requirement_type="ремонт",
             deadline=today + timedelta(days=30),
-            status=ObligationStatus.CONFIRMED,
+            status=ObligationStatus.IN_PROGRESS,
         )
         Subscription.objects.create(
             user=self.user,
@@ -606,8 +642,8 @@ class OrderImportTests(TestCase):
                 "site,2019,50,01.05.2019,"
                 "\"Приказ от 01.05.2019 №50 объекта культурного наследия регионального значения «Старый дом»\","
                 "no,https://example.test/50.pdf,corpus/50.pdf,10,aaa\n"
-                "site,2021,100,10.01.2021,"
-                "\"Приказ от 10.01.2021 №100 объекта культурного наследия регионального значения (памятника) «Дом тест», расположенного по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
+                "site,2021,100,10.01.2023,"
+                "\"Приказ от 10.01.2023 №100 объекта культурного наследия регионального значения (памятника) «Дом тест», расположенного по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
                 "no,https://example.test/100.pdf,corpus/100.pdf,10,bbb\n"
                 "site,2026,200,01.02.2026,"
                 "\"Приказ от 01.02.2026 №200 объекта культурного наследия регионального значения (памятника) «Дом тест», расположенного по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
@@ -625,7 +661,7 @@ class OrderImportTests(TestCase):
         older = Obligation.objects.get(order_number="100")
         self.assertEqual(newer.legal_status, LegalStatus.ACTIVE)
         self.assertEqual(newer.valid_until, date(2031, 2, 1))
-        self.assertEqual(older.legal_status, LegalStatus.SUPERSEDED)
+        self.assertEqual(older.legal_status, LegalStatus.VOIDED)
         self.assertEqual(newer.object_id, older.object_id)
         self.assertEqual(newer.object.category, "региональное")
         self.assertIn("Тестовая", newer.object.address)
@@ -701,9 +737,12 @@ class OrderSaveTests(BaseViewTest):
         return self.client.post(reverse("document_detail", args=[document.pk]), payload)
 
     def test_save_creates_object_and_keeps_phrase(self):
-        response = self._post(self.document, "save", order_number="20")
+        document = Document.objects.create(doc_id="new-upload", filename="new.pdf")
+        self.assertFalse(document.obligations.exists())
+        response = self._post(document, "save", order_number="20")
         self.assertEqual(response.status_code, 302)
-        obligation = Obligation.objects.get(order_number="20")
+        obligation = document.obligations.get(order_number="20")
+        self.assertEqual(obligation.status, ObligationStatus.IN_PROGRESS)
         self.assertEqual(obligation.project_works_raw, NO_NEED_TEXT)
         self.assertIsNone(obligation.project_works_date)
         self.assertEqual(obligation.production_works_date, date(2027, 12, 31))
@@ -715,8 +754,9 @@ class OrderSaveTests(BaseViewTest):
         self.heritage_object.registration_number = "5310001"
         self.heritage_object.save()
         self.obligation.order_number = "10"
+        self.obligation.issued_date = date(2025, 1, 15)
         self.obligation.legal_status = LegalStatus.ACTIVE
-        self.obligation.status = ObligationStatus.CONFIRMED
+        self.obligation.status = ObligationStatus.IN_PROGRESS
         self.obligation.save()
         response = self._post(self.document, "save", order_number="20")
         self.assertEqual(response.status_code, 200)
@@ -727,7 +767,7 @@ class OrderSaveTests(BaseViewTest):
         response = self._post(new_doc, "save_as_new", order_number="20")
         self.assertEqual(response.status_code, 302)
         self.obligation.refresh_from_db()
-        self.assertEqual(self.obligation.legal_status, LegalStatus.SUPERSEDED)
+        self.assertEqual(self.obligation.legal_status, LegalStatus.VOIDED)
         created = Obligation.objects.get(order_number="20")
         self.assertEqual(created.legal_status, LegalStatus.ACTIVE)
         self.assertEqual(created.object_id, self.heritage_object.pk)
@@ -736,6 +776,7 @@ class OrderSaveTests(BaseViewTest):
         self.heritage_object.registration_number = "5310001"
         self.heritage_object.save()
         self.obligation.order_number = "20"
+        self.obligation.issued_date = date(2026, 1, 15)
         self.obligation.save()
         response = self._post(
             self.document,
@@ -747,6 +788,29 @@ class OrderSaveTests(BaseViewTest):
         self.assertEqual(Obligation.objects.filter(order_number="20").count(), 1)
         self.heritage_object.refresh_from_db()
         self.assertEqual(self.heritage_object.name, "Дом купца")
+
+    def test_older_order_does_not_replace_newer(self):
+        self.heritage_object.registration_number = "5310001"
+        self.heritage_object.save()
+        self.obligation.order_number = "30"
+        self.obligation.issued_date = date(2026, 6, 1)
+        self.obligation.save()
+        document = Document.objects.create(doc_id="older-upload", filename="older.pdf")
+        response = self._post(document, "save_as_new", order_number="20")
+        self.assertEqual(response.status_code, 302)
+        self.obligation.refresh_from_db()
+        self.assertEqual(self.obligation.legal_status, LegalStatus.ACTIVE)
+        older = Obligation.objects.get(order_number="20")
+        self.assertEqual(older.legal_status, LegalStatus.VOIDED)
+        self.assertTrue(older.void_reason)
+
+    def test_save_preserves_condition(self):
+        document = Document.objects.create(doc_id="condition-upload", filename="condition.pdf")
+        response = self._post(document, "save", condition_level="satisfactory", condition_details="Требуется ремонт кровли")
+        self.assertEqual(response.status_code, 302)
+        obligation = document.obligations.get()
+        self.assertEqual(obligation.condition_level, "satisfactory")
+        self.assertEqual(obligation.condition_details, "Требуется ремонт кровли")
 
     def test_list_searches_order_number_and_hides_inactive(self):
         self.obligation.order_number = "946"
@@ -773,16 +837,18 @@ class CustomerRuleTests(BaseViewTest):
     def test_traffic_buckets_match_inspector_zones(self):
         samples = {
             self.today + timedelta(days=31): "planned",
-            self.today + timedelta(days=25): "warning",
+            self.today + timedelta(days=30): "warning",
+            self.today + timedelta(days=21): "warning",
             self.today + timedelta(days=20): "critical",
+            self.today: "critical",
             self.today - timedelta(days=1): "overdue",
+            None: "none",
         }
         for deadline, bucket in samples.items():
             self.obligation.deadline = deadline
-            self.obligation.status = ObligationStatus.CONFIRMED
+            self.obligation.status = ObligationStatus.IN_PROGRESS
             self.assertEqual(self.obligation.priority_bucket, bucket)
 
-        self.obligation.forecast = Forecast.CRITICAL
         self.obligation.deadline = self.today + timedelta(days=90)
         self.assertEqual(self.obligation.priority_bucket, "planned")
 
@@ -790,7 +856,7 @@ class CustomerRuleTests(BaseViewTest):
         self.obligation.order_number = "15"
         self.obligation.issued_date = date(2024, 6, 1)
         self.obligation.legal_status = LegalStatus.ACTIVE
-        self.obligation.status = ObligationStatus.CONFIRMED
+        self.obligation.status = ObligationStatus.IN_PROGRESS
         self.obligation.save()
         response = self.client.post(
             reverse("obligation_detail", args=[self.obligation.pk]),
@@ -818,7 +884,7 @@ class CustomerRuleTests(BaseViewTest):
 
     def test_yellow_notice_is_created_once(self):
         self.obligation.deadline = self.today + timedelta(days=25)
-        self.obligation.status = ObligationStatus.CONFIRMED
+        self.obligation.status = ObligationStatus.IN_PROGRESS
         self.obligation.legal_status = LegalStatus.ACTIVE
         self.obligation.save()
         sync_staff_notices(self.today)
@@ -832,7 +898,7 @@ class CustomerRuleTests(BaseViewTest):
 
     def test_completed_visit_leaves_deadline_control(self):
         self.obligation.deadline = self.today + timedelta(days=10)
-        self.obligation.status = ObligationStatus.CONFIRMED
+        self.obligation.status = ObligationStatus.IN_PROGRESS
         self.obligation.legal_status = LegalStatus.ACTIVE
         self.obligation.save()
         sync_staff_notices(self.today)
@@ -856,7 +922,7 @@ class CustomerRuleTests(BaseViewTest):
         )
         names = [
             item.object.name
-            for item in self.client.get(reverse("obligation_list")).context["page"].object_list
+            for item in self.client.get(reverse("obligation_list"), {"status": "in_progress"}).context["page"].object_list
         ]
         self.assertNotIn("Церковь Спаса", names)
 
@@ -1006,6 +1072,8 @@ class ObjectSearchTests(BaseViewTest):
     def test_rank_puts_similar_name_first(self):
         near = HeritageObject.objects.create(name="Важня", address="Сенная площадь, 1")
         far = HeritageObject.objects.create(name="Мост", address="река Ярынья")
+        for obj in (near, far):
+            Obligation.objects.create(object=obj, document=self.document)
         path = Path(tempfile.mkdtemp()) / "search.npz"
         embedder = self._embedder()
         build_index(embedder, path)
@@ -1024,6 +1092,7 @@ class ObjectSearchTests(BaseViewTest):
             name="Дом Кузнецова",
             registration_number="531510269760006",
         )
+        Obligation.objects.create(object=item, document=self.document)
         path = Path(tempfile.mkdtemp()) / "search.npz"
         embedder = self._embedder()
         build_index(embedder, path)
@@ -1055,3 +1124,31 @@ class ObjectSearchTests(BaseViewTest):
             response = self.client.get(reverse("object_list"), {"q": "спас"})
         self.assertContains(response, "локальная модель, без облака")
         self.assertContains(response, "Церковь Спаса")
+
+
+    @patch("heritage.views.rank_queryset", return_value=None)
+    def test_unsaved_object_is_hidden(self, _rank):
+        obj = HeritageObject.objects.create(name="Неподтверждённая Важня")
+        response = self.client.get(reverse("object_list"), {"q": "Неподтверждённая Важня"})
+        self.assertNotIn(obj.pk, [item.pk for item in response.context["page"].object_list])
+        self.assertEqual(self.client.get(reverse("object_detail", args=[obj.pk])).status_code, 404)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "search.npz"
+            self.assertEqual(build_index(self._embedder(), path), 1)
+
+
+class RegistryRegressionTests(BaseViewTest):
+    def test_map_excludes_unsaved_object(self):
+        HeritageObject.objects.create(name="Неподтверждённый объект", lat="58.52", lon="31.27")
+        response = self.client.get(reverse("map"))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Неподтверждённый объект")
+
+    def test_execution_status_is_computed(self):
+        self.obligation.deadline = timezone.localdate() - timedelta(days=1)
+        self.assertEqual(self.obligation.execution_status, "overdue")
+        self.obligation.status = ObligationStatus.COMPLETED
+        self.assertEqual(self.obligation.execution_status, "completed")
+        self.obligation.status = ObligationStatus.IN_PROGRESS
+        self.obligation.deadline = None
+        self.assertEqual(self.obligation.execution_status, "in_progress")

@@ -9,7 +9,6 @@ from django.utils import timezone
 
 from heritage.models import (
     ACTIVE_OBLIGATION_STATUSES,
-    Forecast,
     LegalStatus,
     Obligation,
     ObligationStatus,
@@ -21,8 +20,16 @@ ACTIVE_STATUSES = list(ACTIVE_OBLIGATION_STATUSES)
 def priority_case(today: date | None = None):
     """Очередь по светофору: просрочка, ≤20, 21–30, дальше зелёная зона."""
     today = today or timezone.localdate()
+
     return Case(
-        When(status__in=[ObligationStatus.COMPLETED, ObligationStatus.REJECTED], then=Value(9)),
+        When(
+            status=ObligationStatus.COMPLETED,
+            then=Value(9),
+        ),
+        When(
+            ~Q(legal_status=LegalStatus.ACTIVE),
+            then=Value(9),
+        ),
         When(deadline__lt=today, then=Value(0)),
         When(deadline__lte=today + timedelta(days=20), then=Value(1)),
         When(deadline__lte=today + timedelta(days=30), then=Value(2)),
@@ -31,24 +38,17 @@ def priority_case(today: date | None = None):
         output_field=IntegerField(),
     )
 
-
-def forecast_case():
-    return Case(
-        When(forecast=Forecast.CRITICAL, then=Value(0)),
-        When(forecast=Forecast.UNFAVORABLE, then=Value(1)),
-        When(forecast=Forecast.NEUTRAL, then=Value(2)),
-        When(forecast=Forecast.FAVORABLE, then=Value(3)),
-        default=Value(4),
-        output_field=IntegerField(),
-    )
-
-
 def status_case():
     return Case(
-        When(status=ObligationStatus.DRAFT, then=Value(0)),
-        When(status=ObligationStatus.EDITED, then=Value(1)),
-        When(status=ObligationStatus.CONFIRMED, then=Value(2)),
-        default=Value(3),
+        When(
+            status=ObligationStatus.IN_PROGRESS,
+            then=Value(0),
+        ),
+        When(
+            status=ObligationStatus.COMPLETED,
+            then=Value(1),
+        ),
+        default=Value(2),
         output_field=IntegerField(),
     )
 
@@ -58,16 +58,8 @@ def order_obligations(
 ) -> QuerySet[Obligation]:
     queryset = queryset.annotate(
         priority_order=priority_case(),
-        forecast_rank=forecast_case(),
         status_rank=status_case(),
     )
-    if sort == "forecast":
-        return queryset.order_by(
-            "forecast_rank",
-            "priority_order",
-            "deadline",
-            "created_at",
-        )
     if sort == "deadline":
         return queryset.order_by("deadline", "status_rank", "created_at")
     if sort == "object":
