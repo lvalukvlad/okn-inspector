@@ -57,47 +57,26 @@ class ObligationEditForm(forms.ModelForm):
         model = Obligation
         fields = [
             "order_number",
-            "requirement_type",
             "condition_level",
             "condition_details",
             "issued_date",
             "project_works_raw",
-            "project_works_date",
             "production_works_raw",
-            "production_works_date",
-            "deadline",
             "deadline_raw",
-            "responsible_party",
-            "authority",
-            "level",
-            "source_page",
-            "source_quote",
             "notes",
         ]
         labels = {
             "order_number": "Номер приказа",
-            "requirement_type": "Тип требования",
             "condition_level": "Состояние объекта",
-            "condition_details": "Детали состояния",
+            "condition_details": "Описание состояния объекта",
             "issued_date": "Дата приказа",
-            "project_works_raw": "Проектные работы, формулировка",
-            "project_works_date": "Срок проектных работ",
-            "production_works_raw": "Производственные работы, формулировка",
-            "production_works_date": "Срок производственных работ",
-            "deadline": "Ближайший срок работ",
+            "project_works_raw": "Проектные работы",
+            "production_works_raw": "Производственные работы",
             "deadline_raw": "Срок в исходной формулировке",
-            "responsible_party": "Ответственное лицо",
-            "authority": "Орган, выдавший обязательство",
-            "level": "Уровень",
-            "source_page": "Страница источника",
-            "source_quote": "Цитата из документа",
             "notes": "Примечания инспектора",
         }
         widgets = {
             "issued_date": _DateInput(),
-            "project_works_date": _DateInput(),
-            "production_works_date": _DateInput(),
-            "deadline": _DateInput(),
             "project_works_raw": forms.TextInput(
                 attrs={"placeholder": "дата или «Отсутствует необходимость»"}
             ),
@@ -105,7 +84,6 @@ class ObligationEditForm(forms.ModelForm):
                 attrs={"placeholder": "дата или «Отсутствует необходимость»"}
             ),
             "condition_details": forms.Textarea(attrs={"rows": 2}),
-            "source_quote": forms.Textarea(attrs={"rows": 4}),
             "notes": forms.Textarea(attrs={"rows": 3}),
         }
 
@@ -122,6 +100,51 @@ class ObligationEditForm(forms.ModelForm):
     def clean_condition_level(self):
         return self.cleaned_data.get("condition_level") or ConditionLevel.UNKNOWN
 
+    def clean(self):
+        from .services.orders import normalize_work
+        from .services.order_text import date_not_before_issue
+
+        cleaned = super().clean()
+        issued = cleaned.get("issued_date")
+
+        for prefix in ("project_works", "production_works"):
+            raw_field = f"{prefix}_raw"
+            date_field = f"{prefix}_date"
+
+            raw = (cleaned.get(raw_field) or "").strip()
+
+            initial_raw = (
+                getattr(self.instance, raw_field, "") or ""
+            ).strip()
+
+            if raw == initial_raw:
+                explicit_date = getattr(
+                    self.instance, date_field, None
+                )
+            else:
+                explicit_date = None
+
+            normalized_raw, normalized_date = normalize_work(
+                raw,
+                explicit_date,
+            )
+
+            if (
+                normalized_date is not None
+                and date_not_before_issue(
+                    normalized_date, issued
+                ) is None
+            ):
+                self.add_error(
+                    raw_field,
+                    "Срок окончания работ не может быть раньше даты приказа."
+                )
+                continue
+
+            cleaned[raw_field] = normalized_raw
+            cleaned[date_field] = normalized_date
+
+        return cleaned
 
 class ObligationFilterForm(forms.Form):
     q = forms.CharField(required=False, label="Поиск")

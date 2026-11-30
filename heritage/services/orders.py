@@ -136,13 +136,49 @@ def parse_date(value: str | date | None) -> date | None:
     return None
 
 
-def normalize_work(raw: str | None, explicit: date | None = None) -> tuple[str, date | None]:
+def normalize_work(
+    raw: str | None,
+    explicit: date | None = None,
+) -> tuple[str, date | None]:
+
     text = (raw or "").strip()
+
+    if not text:
+        return "", None
+
     if is_no_need(text):
         return NO_NEED_TEXT, None
-    parsed = explicit or parse_date(text)
-    if is_no_need(raw):
-        return NO_NEED_TEXT, None
+
+    if text.casefold() == "постоянно":
+        return text, None
+
+    # Диапазон годов: 2025-2028, 2025–2028, 2025—2028.
+    match = re.fullmatch(
+        r"(\d{4})\s*[-–—]\s*(\d{4})",
+        text,
+    )
+
+    if match:
+        start_year = int(match.group(1))
+        end_year = int(match.group(2))
+
+        if 1 <= start_year <= end_year <= 9999:
+            return text, date(end_year, 12, 31)
+
+        return text, None
+
+    # Один год: 2028.
+    if re.fullmatch(r"\d{4}", text):
+        year = int(text)
+
+        if 1 <= year <= 9999:
+            return text, date(year, 12, 31)
+
+        return text, None
+
+    # Точная или ранее извлечённая дата.
+    parsed = parse_date(text) or explicit
+
     return text, parsed
 
 
@@ -225,21 +261,39 @@ def restore_obligation(obligation: Obligation, today: date | None = None) -> Non
     )
 
 
-def sync_deadline_from_works(obligation: Obligation) -> None:
+def sync_deadline_from_works(
+    obligation: Obligation,
+    *,
+    clear_missing: bool = False,
+) -> None:
+
     dates = [
         item
-        for item in (obligation.project_works_date, obligation.production_works_date)
+        for item in (
+            obligation.project_works_date,
+            obligation.production_works_date,
+        )
         if item is not None
     ]
-    raws = [obligation.project_works_raw, obligation.production_works_raw]
+
+    raws = [
+        obligation.project_works_raw,
+        obligation.production_works_raw,
+    ]
+
     if dates:
         obligation.deadline = min(dates)
         return
+
     if any(is_no_need(item) for item in raws) and all(
-        is_no_need(item) or not (item or "").strip() for item in raws
+        is_no_need(item) or not (item or "").strip()
+        for item in raws
     ):
         obligation.deadline = None
-        obligation.deadline_raw = NO_NEED_TEXT
+        return
+
+    if clear_missing:
+        obligation.deadline = None
 
 
 def match_order(registration_number: str, order_number: str, issued_date: date | None = None,) -> OrderMatch:
