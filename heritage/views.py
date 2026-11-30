@@ -75,12 +75,30 @@ from okn_core.errors import DocumentReadError, LLMError
 
 def _make_doc_id(filename: str) -> str:
     stem = Path(filename).stem
-    safe = re.sub(r"[^0-9A-Za-zА-Яа-я._-]+", "_", stem).strip("_") or "document"
+
+    safe = re.sub(
+        r"[^0-9A-Za-zА-Яа-яЁё._-]+",
+        "_",
+        stem,
+    ).strip("_") or "document"
+
+    max_length = Document._meta.get_field(
+        "doc_id"
+    ).max_length
+
+    safe = safe[:max_length]
     candidate = safe
     counter = 2
-    while Document.objects.filter(doc_id=candidate).exists():
-        candidate = f"{safe}-{counter}"
+
+    while Document.objects.filter(
+        doc_id=candidate
+    ).exists():
+        suffix = f"-{counter}"
+        candidate = (
+            safe[:max_length - len(suffix)] + suffix
+        )
         counter += 1
+
     return candidate
 
 
@@ -177,6 +195,9 @@ def document_list(request):
 
         document.filename = Path(document.file.name).name
         document.doc_id = _make_doc_id(document.filename)
+
+        document.document_type = "охранное_обязательство"
+
         document.save()
 
         try:

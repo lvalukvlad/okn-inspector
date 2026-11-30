@@ -18,24 +18,33 @@ from .models import (
 class DocumentUploadForm(forms.ModelForm):
     class Meta:
         model = Document
-        fields = ["file", "document_type"]
-        widgets = {
-            "document_type": forms.TextInput(
-                attrs={"placeholder": "например, охранное_обязательство"}
-            ),
-        }
+        fields = ["file"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+
         self.fields["file"].required = True
+        self.fields["file"].max_length = 500
+
+        self.fields["file"].widget.attrs.update({
+            "accept": ".pdf,application/pdf",
+        })
 
     def clean_file(self):
         file = self.cleaned_data["file"]
+
         if file and file.size > 25 * 1024 * 1024:
-            raise forms.ValidationError("Файл больше 25 МБ")
+            raise forms.ValidationError(
+                "Размер файла не должен превышать 25 МБ."
+            )
+
         name = (getattr(file, "name", "") or "").lower()
+
         if file and not name.endswith(".pdf"):
-            raise forms.ValidationError("Нужен файл PDF")
+            raise forms.ValidationError(
+                "Выберите документ в формате PDF."
+            )
+
         return file
 
 

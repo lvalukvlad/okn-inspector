@@ -99,10 +99,17 @@ class TimestampedModel(models.Model):
     class Meta:
         abstract = True
 
+def document_upload_path(instance, filename):
+    now = timezone.now()
+    return f"documents/{now:%Y/%m}/{uuid.uuid4().hex}.pdf"
 
 class Document(UUIDModel, TimestampedModel):
     doc_id = models.CharField(max_length=200, unique=True)
-    file = models.FileField(upload_to="documents/%Y/%m/", blank=True)
+    file = models.FileField(
+    upload_to=document_upload_path,
+    max_length=500,
+    blank=True,
+)
     filename = models.CharField(max_length=500, blank=True)
     source_path = models.CharField(max_length=1000, blank=True)
     document_type = models.CharField(max_length=100, blank=True)
