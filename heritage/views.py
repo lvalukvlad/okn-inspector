@@ -13,7 +13,7 @@ from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import connection
 from django.db.models import OuterRef, Q, Subquery
-from django.http import HttpResponse, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -49,18 +49,17 @@ from heritage.models import (
 )
 from heritage.services.filters import apply_obligation_filters, filter_payload
 from heritage.services.ingestion import (
-    ingest_document,
     extract_order_preview,
+    ingest_document,
 )
 from heritage.services.notices import sync_staff_notices
-from heritage.services.order_text import apply_order_text
 from heritage.services.object_search import rank_queryset
+from heritage.services.order_text import apply_order_text
 from heritage.services.orders import (
     OrderConflict,
     apply_legal_status,
     level_label,
     match_order,
-    normalize_work,
     restore_obligation,
     save_order,
     sync_deadline_from_works,
@@ -70,7 +69,6 @@ from heritage.services.places import filter_by_place, place_choices
 from heritage.services.priority import (
     OBLIGATION_SORTS,
     _directed,
-    active_obligations,
     annotate_object_priority,
     attention_obligations,
     order_obligations,
@@ -149,6 +147,7 @@ def _filtered_obligations(data: dict):
 
 def login_view(request):
     password = (getattr(settings, "INSPECTOR_PASSWORD", "") or "").strip()
+    login_name = (getattr(settings, "INSPECTOR_LOGIN", "") or "inspector").strip() or "inspector"
     if not password or request.session.get("okn_inspector"):
         return redirect("dashboard")
     ip = client_ip(request)
@@ -156,14 +155,17 @@ def login_view(request):
     if lock_active(ip):
         error = LOCK_MESSAGE
     elif request.method == "POST":
+        given_login = (request.POST.get("login") or "").strip()
         given = request.POST.get("password") or ""
-        if hmac.compare_digest(given, password):
+        login_ok = hmac.compare_digest(given_login.encode(), login_name.encode())
+        password_ok = hmac.compare_digest(given.encode(), password.encode())
+        if login_ok and password_ok:
             note_success(ip)
             request.session["okn_inspector"] = True
             request.session.cycle_key()
             return redirect("dashboard")
         note_failure(ip)
-        error = LOCK_MESSAGE if lock_active(ip) else "Неверный пароль."
+        error = LOCK_MESSAGE if lock_active(ip) else "Неверный логин или пароль."
     return render(request, "heritage/login.html", {"error": error})
 
 
@@ -352,6 +354,42 @@ def _document_text_note(document: Document) -> tuple[bool, str]:
         document.save(update_fields=["metadata", "updated_at"])
     return revocation, ""
 
+
+
+def _inside_directory(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def document_file(request, pk):
+    """PDF этого приказа: загрузка или скан корпуса. Чужие пути не отдаются."""
+    from heritage.services.order_text import document_pdf, materials_root
+
+    document = get_object_or_404(Document, pk=pk)
+    found = document_pdf(document)
+    if found is None:
+        raise Http404
+    resolved = found.resolve()
+    corpus = materials_root() / "corpus"
+    allowed = _inside_directory(resolved, Path(settings.MEDIA_ROOT)) or _inside_directory(
+        resolved, materials_root()
+    )
+    if corpus.is_symlink() or corpus.exists():
+        allowed = allowed or _inside_directory(resolved, corpus)
+    if not allowed or resolved.suffix.lower() != ".pdf":
+        raise Http404
+    return FileResponse(resolved.open("rb"), content_type="application/pdf", filename=resolved.name)
+
+
+def _pdf_url(document) -> str:
+    from heritage.services.order_text import document_pdf
+
+    if document_pdf(document) is None:
+        return ""
+    return reverse("document_file", args=[document.pk])
 
 
 def document_detail(request, pk):
@@ -559,7 +597,7 @@ def document_detail(request, pk):
         elif action == "reindex":
 
             try:
-                result = ingest_document(
+                ingest_document(
                     document,
                     extract=False,
                 )
@@ -634,6 +672,7 @@ def document_detail(request, pk):
         "heritage/document_detail.html",
         {
             "document": document,
+            "pdf_url": _pdf_url(document),
             "obligations": obligations,
             "is_saved": is_saved,
             "needs_deadline_reread": needs_deadline_reread,
@@ -1046,6 +1085,7 @@ def obligation_detail(request, pk):
         "heritage/obligation_detail.html",
         {
             "obligation": obligation,
+            "pdf_url": _pdf_url(obligation.document),
             "form": form,
             "extracted_obligations": (
                 obligation.document.metadata or {}
@@ -1141,7 +1181,11 @@ def map_view(request):
             if ob.is_active and ob.legal_status == LegalStatus.ACTIVE
         ]
         traffic = rank_traffic.get(item.object_rank, "none")
-        current = max(related, key=lambda ob: (ob.issued_date or date.min, ob.created_at)) if related else None
+        current = (
+            max(related, key=lambda ob: (ob.issued_date or date.min, ob.created_at))
+            if related
+            else None
+        )
         row = {
             "object": item,
             "order": current,

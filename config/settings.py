@@ -113,7 +113,10 @@ MEDIA_ROOT = BASE_DIR / "data" / "uploads"
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "dashboard"
 LOGOUT_REDIRECT_URL = "login"
+INSPECTOR_LOGIN = (os.getenv("INSPECTOR_LOGIN", "inspector") or "inspector").strip() or "inspector"
 INSPECTOR_PASSWORD = os.getenv("INSPECTOR_PASSWORD", "")
+SESSION_COOKIE_AGE = 2 * 24 * 60 * 60
+SESSION_COOKIE_HTTPONLY = True
 
 STORAGES = {
     "default": {

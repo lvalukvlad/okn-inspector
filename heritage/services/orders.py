@@ -15,18 +15,45 @@ from django.utils import timezone
 from heritage.demo_catalog import AUTHORITY
 from heritage.models import (
     NO_NEED_TEXT,
+    ConditionLevel,
     Document,
     DocumentStatus,
     HeritageObject,
     LegalStatus,
     Obligation,
     ObligationStatus,
-    ConditionLevel,
     is_no_need,
 )
 
-MATERIALS = Path(os.getenv("OKN_MATERIALS", "/home/ubuntuuser/Desktop/OKN/materials"))
+
+def materials_root() -> Path:
+    """Каталог с PDF: OKN_MATERIALS или materials рядом с репозиторием."""
+    configured = os.getenv("OKN_MATERIALS")
+    if configured:
+        return Path(configured).expanduser()
+    return Path(__file__).resolve().parents[3] / "materials"
+
+
+MATERIALS = materials_root()
 DEFAULT_MANIFEST = MATERIALS / "corpus" / "manifest.csv"
+
+
+def corpus_source_path(local_path: str) -> str:
+    """Путь из манифеста без каталога конкретной машины."""
+    raw = (local_path or "").strip().replace("\\", "/")
+    if not raw:
+        return ""
+    marker = "corpus/"
+    index = raw.find(marker)
+    if index >= 0:
+        return raw[index:][:1000]
+    path = Path(raw)
+    if path.is_absolute():
+        try:
+            return path.relative_to(materials_root()).as_posix()[:1000]
+        except ValueError:
+            return raw[:1000]
+    return raw[:1000]
 ORDER_YEARS = 5
 
 _SPACE_RE = re.compile(r"\s+")
@@ -144,7 +171,10 @@ class OrderMatch:
             )
         if self.mode == "update" and self.obligation is not None:
             number = self.obligation.order_number or "без номера"
-            return f"Найден приказ №{number} с тем же регистрационным номером. «Сохранить» обновит эту карточку."
+            return (
+                f"Найден приказ №{number} с тем же регистрационным номером. "
+                "«Сохранить» обновит эту карточку."
+            )
         if self.mode == "branch" and self.heritage_object is not None:
             numbers = ", ".join(
                 item.order_number or "без номера" for item in (self.previous or [])
@@ -155,8 +185,14 @@ class OrderMatch:
                 "«Сохранить как новый» добавит приказ и отметит предыдущий неактуальным."
             )
         if self.heritage_object is None:
-            return "Объекта с таким регистрационным номером нет. «Сохранить» создаст новую карточку."
-        return "«Сохранить» запишет приказ на найденный объект."
+            return (
+                "Объекта с таким регистрационным номером нет. "
+                "«Сохранить» создаст новую карточку."
+            )
+        return (
+            "«Сохранить» запишет приказ "
+            "на найденный объект."
+        )
 
 
 class OrderConflict(Exception):
@@ -414,7 +450,11 @@ def sync_deadline_from_works(
         obligation.deadline = None
 
 
-def match_order(registration_number: str, order_number: str, issued_date: date | None = None,) -> OrderMatch:
+def match_order(
+    registration_number: str,
+    order_number: str,
+    issued_date: date | None = None,
+) -> OrderMatch:
     reg = (registration_number or "").strip()
     number = (order_number or "").strip()
     if not reg:
@@ -740,7 +780,7 @@ def _import_flash_row(row: dict[str, str], stats: dict[str, int]) -> None:
         return
     identity = _flash_identity(title, local_path)
     doc_id = f"flash-{digest[:16]}" if digest else f"flash-{Path(local_path).stem}"
-    source_path = str(Path(local_path) if Path(local_path).is_absolute() else MATERIALS / local_path)
+    source_path = corpus_source_path(local_path)
     filename = Path(local_path).name if local_path else f"{doc_id}.pdf"
     with transaction.atomic():
         document, _ = Document.objects.update_or_create(
@@ -842,7 +882,7 @@ def import_manifest(
             number = (row.get("number") or "").strip() or number_from_title(title)
             doc_id = f"igokn-{digest[:16]}" if digest else f"igokn-{issued:%Y}-{number}"
             local_path = (row.get("local_path") or "").strip()
-            source_path = str(Path(local_path) if Path(local_path).is_absolute() else MATERIALS / local_path)
+            source_path = corpus_source_path(local_path)
             filename = Path(local_path).name if local_path else f"{doc_id}.pdf"
             with transaction.atomic():
                 document, _ = Document.objects.update_or_create(
@@ -868,7 +908,9 @@ def import_manifest(
                 if heritage_object is None and existing is not None:
                     heritage_object = existing.object
                 if heritage_object is None:
-                    heritage_object = HeritageObject.objects.filter(external_id=doc_id[:100]).first()
+                    heritage_object = (
+                        HeritageObject.objects.filter(external_id=doc_id[:100]).first()
+                    )
                 if heritage_object is None:
                     heritage_object = HeritageObject.objects.create(
                         external_id=doc_id[:100],

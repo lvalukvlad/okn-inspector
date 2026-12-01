@@ -107,8 +107,8 @@ class ObligationEditForm(forms.ModelForm):
         return self.cleaned_data.get("condition_level") or ConditionLevel.UNKNOWN
 
     def clean(self):
-        from .services.orders import normalize_work
         from .services.order_text import date_not_before_issue
+        from .services.orders import normalize_work
 
         cleaned = super().clean()
         issued = cleaned.get("issued_date")
