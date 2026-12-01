@@ -30,7 +30,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        limit = None if options["all"] else (options["limit"] if options["limit"] is not None else 10)
+        limit = (
+            None
+            if options["all"]
+            else (options["limit"] if options["limit"] is not None else 10)
+        )
         def _progress(done: int, total: int, row: dict) -> None:
             number = row.get("order_number") or "—"
             mark = "срок записан" if row.get("filled") else "не прочитан"

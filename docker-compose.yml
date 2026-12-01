@@ -1,14 +1,14 @@
 services:
   db:
-    image: postgres:16
+    image: postgres:18
     environment:
       POSTGRES_USER: okn
       POSTGRES_PASSWORD: okn
       POSTGRES_DB: okn
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
-      - okn_pg:/var/lib/postgresql/data
+      - okn_pg18:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U okn -d okn"]
       interval: 2s
@@ -21,16 +21,19 @@ services:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql://okn:okn@db:5432/okn
-      DJANGO_DEBUG: "1"
-      DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1
-      INSPECTOR_PASSWORD: inspector
+      DJANGO_DEBUG: "0"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-okn-dev-only-change-me}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      INSPECTOR_LOGIN: ${INSPECTOR_LOGIN:-inspector}
+      INSPECTOR_PASSWORD: ${INSPECTOR_PASSWORD:-inspector}
       OKN_MATERIALS: /materials
     volumes:
       - ./data/uploads:/app/data/uploads
-      - ../materials:/materials:ro
+      - ${OKN_MATERIALS:-../materials}:/materials:ro
+      - ${OKN_CORPUS:-../materials/corpus}:/materials/corpus:ro
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
-  okn_pg:
+  okn_pg18:

@@ -55,6 +55,11 @@ class IngestResult:
 
 
 def _document_path(document: Document) -> Path:
+    from heritage.services.order_text import document_pdf
+
+    found = document_pdf(document)
+    if found is not None:
+        return found
     if document.file:
         return Path(document.file.path)
     if document.source_path:

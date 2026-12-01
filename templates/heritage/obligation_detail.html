@@ -35,9 +35,9 @@
                     <p>Просматривайте и редактируйте сведения об обязательстве</p>
                 </div>
 
-                {% if obligation.document.file %}
+                {% if pdf_url %}
                 <a class="link-arrow"
-                href="{{ obligation.document.file.url }}"
+                href="{{ pdf_url }}"
                 target="_blank"
                 rel="noopener">
                     Открыть исходный файл

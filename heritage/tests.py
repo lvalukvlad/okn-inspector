@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -22,18 +23,19 @@ from heritage.models import (
     DocumentStatus,
     HeritageObject,
     LegalStatus,
+    LoginThrottle,
     Obligation,
     ObligationStatus,
-    LoginThrottle,
     StaffNotice,
     Summary,
     traffic_for,
 )
-from heritage.services.notices import sync_staff_notices
 from heritage.services.geocode import address_query, geocode_objects, precision_of
+from heritage.services.notices import sync_staff_notices
 from heritage.services.object_search import build_index, rank_queryset
 from heritage.services.order_text import (
     date_not_before_issue,
+    document_pdf,
     facts_from_order_text,
     keep_work_raw,
     pages_until_works,
@@ -44,14 +46,15 @@ from heritage.services.orders import (
     add_years,
     backfill_order_numbers,
     clean_address,
+    corpus_source_path,
     import_manifest,
     normalize_work,
     number_from_title,
     parse_order_title,
     type_from_name,
 )
-from okn_core.io import mentions_revocation
 from okn_core.errors import LLMError
+from okn_core.io import mentions_revocation
 
 
 class BaseViewTest(TestCase):
@@ -95,9 +98,11 @@ class AuthTests(BaseViewTest):
         with override_settings(INSPECTOR_PASSWORD="secret"):
             closed = self.client.get(reverse("dashboard"))
             self.assertRedirects(closed, reverse("login"), fetch_redirect_response=False)
-            wrong = self.client.post(reverse("login"), {"password": "no"})
-            self.assertContains(wrong, "Неверный пароль")
-            ok = self.client.post(reverse("login"), {"password": "secret"})
+            wrong = self.client.post(reverse("login"), {"login": "inspector", "password": "no"})
+            self.assertContains(wrong, "Неверный логин или пароль")
+            other = self.client.post(reverse("login"), {"login": "чужой", "password": "secret"})
+            self.assertContains(other, "Неверный логин или пароль")
+            ok = self.client.post(reverse("login"), {"login": "inspector", "password": "secret"})
             self.assertRedirects(ok, reverse("dashboard"), fetch_redirect_response=False)
             opened = self.client.get(reverse("dashboard"))
             self.assertEqual(opened.status_code, 200)
@@ -108,23 +113,31 @@ class AuthTests(BaseViewTest):
     def test_login_pauses_after_five_failures_from_one_address(self):
         with override_settings(INSPECTOR_PASSWORD="secret"):
             for _ in range(4):
-                wrong = self.client.post(reverse("login"), {"password": "no"})
-                self.assertContains(wrong, "Неверный пароль")
-            still_open = self.client.post(reverse("login"), {"password": "secret"})
+                wrong = self.client.post(reverse("login"), {"login": "inspector", "password": "no"})
+                self.assertContains(wrong, "Неверный логин или пароль")
+            still_open = self.client.post(
+                reverse("login"), {"login": "inspector", "password": "secret"}
+            )
             self.assertRedirects(still_open, reverse("dashboard"), fetch_redirect_response=False)
             self.assertFalse(LoginThrottle.objects.exists())
             self.client.post(reverse("logout"))
 
             for _ in range(5):
-                paused = self.client.post(reverse("login"), {"password": "no"})
+                paused = self.client.post(
+                    reverse("login"), {"login": "inspector", "password": "no"}
+                )
             self.assertContains(paused, "Подождите 15 минут")
-            blocked = self.client.post(reverse("login"), {"password": "secret"})
+            blocked = self.client.post(
+                reverse("login"), {"login": "inspector", "password": "secret"}
+            )
             self.assertContains(blocked, "Подождите 15 минут")
             self.assertNotIn("okn_inspector", self.client.session)
             row = LoginThrottle.objects.get()
             row.locked_until = timezone.now() - timedelta(seconds=1)
             row.save(update_fields=["locked_until"])
-            opened = self.client.post(reverse("login"), {"password": "secret"})
+            opened = self.client.post(
+                reverse("login"), {"login": "inspector", "password": "secret"}
+            )
             self.assertRedirects(opened, reverse("dashboard"), fetch_redirect_response=False)
 
     def test_admin_login_uses_the_same_pause(self):
@@ -697,7 +710,8 @@ class DocumentViewTests(BaseViewTest):
             "объекта культурного наследия регионального значения (памятника) «Пробный дом»",
             "2. Проектные работы по сохранению 2026-2027",
             "3. Производственные работы по сохранению 2028",
-            "по адресу (местонахождение): Новгородская область, Великий Новгород, Тестовая ул., д. 1",
+            "по адресу (местонахождение): Новгородская область, "
+            "Великий Новгород, Тестовая ул., д. 1",
         ]
         y = 800
         for line in lines:
@@ -818,7 +832,9 @@ class PriorityTests(BaseViewTest):
         response = self.client.get(reverse("object_list"), {"priority": "overdue"})
         self.assertContains(response, "Просроченный дом")
         self.assertNotContains(response, "Плановый дом")
-        response = self.client.get(reverse("object_list"), {"category": "региональное", "kind": "памятник"})
+        response = self.client.get(
+            reverse("object_list"), {"category": "региональное", "kind": "памятник"}
+        )
         self.assertContains(response, "Просроченный дом")
         self.assertNotContains(response, "Плановый дом")
         response = self.client.get(reverse("object_list"), {"sort": "name", "dir": "desc"})
@@ -847,8 +863,13 @@ class PriorityTests(BaseViewTest):
         names = [item.object.name for item in response.context["page"].object_list]
         self.assertNotIn("Закрываемый", names)
         response = self.client.get(reverse("obligation_list"), {"status": "completed"})
-        self.assertIn("Закрываемый", [item.object.name for item in response.context["page"].object_list])
-        response = self.client.post(reverse("obligation_detail", args=[target.pk]), {"action": "reopen"})
+        completed_names = [
+            item.object.name for item in response.context["page"].object_list
+        ]
+        self.assertIn("Закрываемый", completed_names)
+        response = self.client.post(
+            reverse("obligation_detail", args=[target.pk]), {"action": "reopen"}
+        )
         self.assertEqual(response.status_code, 302)
         target.refresh_from_db()
         self.assertEqual(target.status, ObligationStatus.IN_PROGRESS)
@@ -1157,13 +1178,18 @@ class OrderImportTests(TestCase):
             path.write_text(
                 "source,year,number,date,title,archaeology,url,local_path,bytes,sha256\n"
                 "site,2019,50,01.05.2019,"
-                "\"Приказ от 01.05.2019 №50 объекта культурного наследия регионального значения «Старый дом»\","
+                "\"Приказ от 01.05.2019 №50 объекта культурного наследия "
+                "регионального значения «Старый дом»\","
                 "no,https://example.test/50.pdf,corpus/50.pdf,10,aaa\n"
                 "site,2021,100,10.01.2023,"
-                "\"Приказ от 10.01.2023 №100 объекта культурного наследия регионального значения (памятника) «Дом тест», расположенного по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
+                "\"Приказ от 10.01.2023 №100 объекта культурного наследия "
+                "регионального значения (памятника) «Дом тест», расположенного "
+                "по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
                 "no,https://example.test/100.pdf,corpus/100.pdf,10,bbb\n"
                 "site,2026,200,01.02.2026,"
-                "\"Приказ от 01.02.2026 №200 объекта культурного наследия регионального значения (памятника) «Дом тест», расположенного по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
+                "\"Приказ от 01.02.2026 №200 объекта культурного наследия "
+                "регионального значения (памятника) «Дом тест», расположенного "
+                "по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
                 "no,https://example.test/200.pdf,corpus/200.pdf,10,ccc\n",
                 encoding="utf-8",
             )
@@ -1190,7 +1216,8 @@ class OrderImportTests(TestCase):
             path.write_text(
                 "source,year,number,date,title,archaeology,url,local_path,bytes,sha256\n"
                 "site,2016,15,18.03.2016,"
-                "\"Приказ от 18.03.2016 №15 объекта культурного наследия регионального значения «Старый дом»\","
+                "\"Приказ от 18.03.2016 №15 объекта культурного наследия "
+                "регионального значения «Старый дом»\","
                 "no,https://example.test/15.pdf,corpus/15.pdf,10,eee\n"
                 "flash,,,,"
                 "Охранное обязательство_ВАЖНЯ,no,,corpus/missing-vazhnya.pdf,10,fff\n"
@@ -1235,6 +1262,49 @@ class OrderImportTests(TestCase):
         self.assertEqual(backfill_order_numbers(), 1)
         obligation.refresh_from_db()
         self.assertEqual(obligation.order_number, "999")
+
+
+class CorpusFileTests(TestCase):
+    def test_scan_opens_from_materials_and_rejects_other_paths(self):
+        self.assertEqual(
+            corpus_source_path(
+                "/srv/okn/materials/corpus/prikazy/2026/a.pdf"
+            ),
+            "corpus/prikazy/2026/a.pdf",
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            root = base / "materials"
+            target = root / "corpus" / "prikazy" / "2026"
+            target.mkdir(parents=True)
+            pdf = target / "a.pdf"
+            pdf.write_bytes(b"%PDF-1.4\n")
+            outside = base / "secret.pdf"
+            outside.write_bytes(b"%PDF-secret")
+            document = Document.objects.create(
+                doc_id="pdf-test",
+                filename="a.pdf",
+                source_path="/srv/okn/materials/corpus/prikazy/2026/a.pdf",
+            )
+            with patch.dict(os.environ, {"OKN_MATERIALS": str(root)}):
+                self.assertEqual(document_pdf(document), pdf)
+                opened = self.client.get(reverse("document_file", args=[document.pk]))
+                self.assertEqual(opened.status_code, 200)
+                self.assertEqual(opened["Content-Type"], "application/pdf")
+                self.assertTrue(b"".join(opened.streaming_content).startswith(b"%PDF"))
+                document.source_path = "corpus/prikazy/2026/a.pdf"
+                document.save(update_fields=["source_path"])
+                self.assertEqual(document_pdf(document), pdf)
+                document.source_path = str(outside)
+                document.save(update_fields=["source_path"])
+                hidden = self.client.get(reverse("document_file", args=[document.pk]))
+                self.assertEqual(hidden.status_code, 404)
+            with override_settings(INSPECTOR_PASSWORD="secret"):
+                document.source_path = "corpus/prikazy/2026/a.pdf"
+                document.save(update_fields=["source_path"])
+                with patch.dict(os.environ, {"OKN_MATERIALS": str(root)}):
+                    closed = self.client.get(reverse("document_file", args=[document.pk]))
+                self.assertEqual(closed.status_code, 302)
 
 
 class OrderSaveTests(BaseViewTest):
@@ -1323,7 +1393,12 @@ class OrderSaveTests(BaseViewTest):
 
     def test_save_preserves_condition(self):
         document = Document.objects.create(doc_id="condition-upload", filename="condition.pdf")
-        response = self._post(document, "save", condition_level="satisfactory", condition_details="Требуется ремонт кровли")
+        response = self._post(
+            document,
+            "save",
+            condition_level="satisfactory",
+            condition_details="Требуется ремонт кровли",
+        )
         self.assertEqual(response.status_code, 302)
         obligation = document.obligations.get()
         self.assertEqual(obligation.condition_level, "satisfactory")
@@ -1439,7 +1514,9 @@ class CustomerRuleTests(BaseViewTest):
         )
         names = [
             item.object.name
-            for item in self.client.get(reverse("obligation_list"), {"status": "in_progress"}).context["page"].object_list
+            for item in self.client.get(
+                reverse("obligation_list"), {"status": "in_progress"}
+            ).context["page"].object_list
         ]
         self.assertNotIn("Церковь Спаса", names)
 

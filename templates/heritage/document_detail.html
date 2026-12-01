@@ -80,8 +80,8 @@
     <div class="condition-source" id="level-source">
         Источник:
         {% for page in level_source_pages %}
-            {% if document.file %}
-                <a href="{{ document.file.url }}#page={{ page }}"
+            {% if pdf_url %}
+                <a href="{{ pdf_url }}#page={{ page }}"
                    target="_blank"
                    rel="noopener noreferrer">
                     стр. {{ page }}
@@ -106,8 +106,8 @@
     <div class="condition-source" id="details-source">
         Источник:
         {% for page in details_source_pages %}
-            {% if document.file %}
-                <a href="{{ document.file.url }}#page={{ page }}"
+            {% if pdf_url %}
+                <a href="{{ pdf_url }}#page={{ page }}"
                    target="_blank"
                    rel="noopener noreferrer">
                     стр. {{ page }}
@@ -328,9 +328,9 @@
         </div>
     </div>
 
-    {% if document.file %}
+    {% if pdf_url %}
     <a class="link-arrow"
-       href="{{ document.file.url }}"
+       href="{{ pdf_url }}"
        target="_blank"
        rel="noopener">
         Открыть исходный файл

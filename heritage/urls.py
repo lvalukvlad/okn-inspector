@@ -12,6 +12,7 @@ urlpatterns = [
     path("", views.dashboard, name="dashboard"),
     path("documents/", views.document_list, name="document_list"),
     path("documents/<uuid:pk>/", views.document_detail, name="document_detail"),
+    path("documents/<uuid:pk>/file/", views.document_file, name="document_file"),
     path("objects/", views.object_list, name="object_list"),
     path("objects/<uuid:pk>/", views.object_detail, name="object_detail"),
     path("obligations/", views.obligation_list, name="obligation_list"),
