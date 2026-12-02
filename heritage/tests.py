@@ -422,7 +422,7 @@ class DocumentViewTests(BaseViewTest):
     def test_upload_rejects_large_file(self, mock_extract):
         upload = SimpleUploadedFile(
             "large.pdf",
-            b"x" * (25 * 1024 * 1024 + 1),
+            b"x" * (100 * 1024 * 1024 + 1),
             content_type="application/pdf",
         )
 
@@ -435,7 +435,7 @@ class DocumentViewTests(BaseViewTest):
 
         self.assertContains(
             response,
-            "Размер файла не должен превышать 25 МБ.",
+            "Размер файла не должен превышать 100 МБ.",
         )
 
         self.assertFalse(

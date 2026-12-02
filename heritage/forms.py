@@ -33,9 +33,9 @@ class DocumentUploadForm(forms.ModelForm):
     def clean_file(self):
         file = self.cleaned_data["file"]
 
-        if file and file.size > 25 * 1024 * 1024:
+        if file and file.size > 100 * 1024 * 1024:
             raise forms.ValidationError(
-                "Размер файла не должен превышать 25 МБ."
+                "Размер файла не должен превышать 100 МБ."
             )
 
         name = (getattr(file, "name", "") or "").lower()
