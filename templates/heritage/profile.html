@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Профиль · ОКН.Инспектор{% endblock %}
+{% block page_title %}Профиль{% endblock %}
+{% block page_kicker %}Учётная запись{% endblock %}
+
+{% block content %}
+<div class="page-head">
+    <div>
+        <h1>Профиль</h1>
+        <p>Логин и пароль для входа в приложение.</p>
+    </div>
+</div>
+
+<div style="max-width: 560px;">
+    <section class="panel" style="margin-bottom: 18px;">
+        <div class="panel-header">
+            <div>
+                <h2>Логин</h2>
+                <p>Сейчас: <strong>{{ request.user.username }}</strong></p>
+            </div>
+        </div>
+
+        <form method="post" class="form-grid">
+            {% csrf_token %}
+            <label class="field full">
+                <span>Новый логин</span>
+                {{ form.username }}
+            </label>
+            {% if form.username.errors %}
+            <div class="document-notice error full" role="alert">
+                {{ form.username.errors }}
+            </div>
+            {% endif %}
+            <button class="button button-primary" type="submit">Сохранить логин</button>
+        </form>
+    </section>
+
+    <section class="panel" style="margin-bottom: 18px;">
+        <div class="panel-header">
+            <div>
+                <h2>Пароль</h2>
+                <p>Пароль можно сменить в любой момент.</p>
+            </div>
+        </div>
+        <a class="button" href="{% url 'password_change' %}">Сменить пароль</a>
+    </section>
+
+    <section class="panel">
+        <div class="panel-header">
+            <div>
+                <h2>Сеанс</h2>
+                <p>Завершить текущий вход.</p>
+            </div>
+        </div>
+        <form method="post" action="{% url 'logout' %}">
+            {% csrf_token %}
+            <button class="button button-danger" type="submit">Выйти</button>
+        </form>
+    </section>
+</div>
+{% endblock %}

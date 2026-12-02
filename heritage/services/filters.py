@@ -7,11 +7,11 @@ from datetime import date, timedelta
 from django.db.models import Q, QuerySet
 
 from heritage.models import (
-    WORKING_ORDERS_FROM,
     LegalStatus,
     Obligation,
     ObligationStatus,
 )
+from heritage.services.places import filter_by_place
 from heritage.services.priority import order_obligations
 
 
@@ -90,7 +90,7 @@ def apply_obligation_filters(
     if data.get("condition"):
         queryset = queryset.filter(condition_level=data["condition"])
     if data.get("region"):
-        queryset = queryset.filter(object__region=data["region"])
+        queryset = filter_by_place(queryset, data["region"])
     if data.get("kind"):
         queryset = queryset.filter(object__kind__icontains=data["kind"])
     if data.get("object_type"):
@@ -125,12 +125,15 @@ def apply_obligation_filters(
             ]
         )
 
-    if (data.get("scope") or "working") != "all":
-        queryset = queryset.filter(
-            Q(issued_date__isnull=True) | Q(issued_date__gte=WORKING_ORDERS_FROM)
-        )
+    scope = (data.get("scope") or "").strip()
+    if scope.isdigit():
+        queryset = queryset.filter(issued_date__gte=date(int(scope), 1, 1))
 
-    return order_obligations(queryset, data.get("sort") or "priority")
+    return order_obligations(
+        queryset,
+        data.get("sort") or "priority",
+        data.get("dir"),
+    )
 
 
 def filter_payload(data: dict | None) -> dict:

@@ -1,0 +1,7 @@
+{% if sort == key and direction == "asc" %}
+<a class="cell-filter is-on" href="{% querystring sort=key dir="desc" page=None %}">{{ label }} ↑</a>
+{% elif sort == key %}
+<a class="cell-filter is-on" href="{% querystring sort=key dir="asc" page=None %}">{{ label }} ↓</a>
+{% else %}
+<a class="cell-filter" href="{% querystring sort=key dir="asc" page=None %}">{{ label }}</a>
+{% endif %}

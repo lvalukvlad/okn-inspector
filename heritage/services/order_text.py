@@ -131,12 +131,20 @@ def keep_work_raw(raw: str, issued: date | None) -> str:
     return raw
 
 
+def _ocr_no_need(text: str) -> bool:
+    """OCR часто вставляет мусор между «отсутствует» и «необходимость»."""
+    folded = (text or "").casefold().replace("ё", "е")
+    left = folded.find("отсутств")
+    right = folded.find("необходим")
+    return left >= 0 and right > left and right - left <= 120
+
+
 def work_period(section: str) -> tuple[str, date | None]:
     """Текст срока и его последний день, если период можно прочитать."""
     text = _SPACE_RE.sub(" ", section or "").strip()
     if not text:
         return "", None
-    if _NO_NEED_RE.search(text) or is_no_need(text):
+    if _NO_NEED_RE.search(text) or is_no_need(text) or _ocr_no_need(text):
         return NO_NEED_TEXT, None
     if re.search(r"не\s+требуется", text, re.IGNORECASE):
         return "не требуется", None
@@ -226,11 +234,11 @@ def pages_until_works(page_texts: list[str]) -> list[str]:
     return kept
 
 
-def text_layer(path: Path, *, ocr: bool = False) -> str:
+def text_layer(path: Path, *, ocr: bool = False, fold: bool = True) -> str:
     extracted = _pdf_text(path)
     if not ocr or works_section_ready(extracted) or len(extracted.strip()) > 80:
         return extracted
-    recognized = ocr_until_works(path)
+    recognized = ocr_until_works(path, fold=fold)
     return recognized or extracted
 
 
@@ -329,7 +337,12 @@ def _ocr_page(path: Path, page: int, binary: str, env: dict[str, str], folder: P
     return result.stdout if result.returncode == 0 else ""
 
 
-def ocr_until_works(path: Path, *, max_pages: int = _OCR_MAX_PAGES) -> str:
+def ocr_until_works(
+    path: Path,
+    *,
+    max_pages: int = _OCR_MAX_PAGES,
+    fold: bool = True,
+) -> str:
     """Распознать страницы скана, пока не найден блок сроков. Весь файл не читать."""
     if not path.exists():
         return ""
@@ -350,20 +363,57 @@ def ocr_until_works(path: Path, *, max_pages: int = _OCR_MAX_PAGES) -> str:
                 break
             if works_section_ready("\n".join(pages)):
                 follow = True
-    return prepare_ocr_text("\n".join(pages_until_works(pages)))
+    pages_text = "\n".join(pages_until_works(pages))
+    if not fold:
+        return pages_text.translate(_LOOKALIKE_LETTERS).strip()
+    return prepare_ocr_text(pages_text)
+
+
+def materials_root() -> Path:
+    """Каталог с PDF: OKN_MATERIALS или materials рядом с репозиторием."""
+    configured = os.getenv("OKN_MATERIALS")
+    if configured:
+        return Path(configured).expanduser()
+    return Path(__file__).resolve().parents[3] / "materials"
+
+
+def resolve_pdf_path(source: str) -> Path | None:
+    """Найти PDF по записанному пути, относительному corpus/ или хвосту corpus/."""
+    raw = (source or "").strip()
+    if not raw.lower().endswith(".pdf"):
+        return None
+    direct = Path(raw)
+    if direct.is_file():
+        return direct
+    root = materials_root()
+    normalized = raw.replace("\\", "/")
+    relative = Path(normalized)
+    if not relative.is_absolute():
+        candidate = root / relative
+        if candidate.is_file():
+            return candidate
+    marker = "corpus/"
+    index = normalized.find(marker)
+    if index >= 0:
+        candidate = root / normalized[index:]
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def document_pdf(document) -> Path | None:
-    source = (document.source_path or "").strip()
-    if source.lower().endswith(".pdf"):
-        return Path(source)
+    found = resolve_pdf_path(getattr(document, "source_path", "") or "")
+    if found is not None:
+        return found
     upload = getattr(document, "file", None)
     name = getattr(upload, "name", "") or ""
     if name.lower().endswith(".pdf"):
         try:
-            return Path(upload.path)
+            path = Path(upload.path)
         except (ValueError, OSError):
             return None
+        if path.is_file():
+            return path
     return None
 
 

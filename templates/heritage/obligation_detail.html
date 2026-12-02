@@ -9,7 +9,7 @@
         <span class="eyebrow">Охранное обязательство</span>
         <h1>{{ obligation.object.name }}</h1>
         <p class="muted">{{ obligation.object.address|default:"адрес не указан" }}</p>
-        <p class="muted">Приказ {% if obligation.order_number %}№{{ obligation.order_number }}{% else %}без номера{% endif %}{% if obligation.object.registration_number %} · рег. {{ obligation.object.registration_number }}{% endif %}{% if obligation.object.category %} · {{ obligation.object.category }}{% endif %}</p>
+        <p class="muted">Приказ {% if obligation.order_number %}№{{ obligation.order_number }}{% else %}без номера{% endif %}{% if obligation.object.registration_number %} · рег. номер: {{ obligation.object.registration_number }}{% endif %}{% if obligation.object.category %} · {{ obligation.object.category }}{% endif %}</p>
     </div>
     <div class="head-actions">
         <span class="badge legal-{{ obligation.legal_status }}">{{ obligation.legal_status_label }}</span>
@@ -35,9 +35,9 @@
                     <p>Просматривайте и редактируйте сведения об обязательстве</p>
                 </div>
 
-                {% if obligation.document.file %}
+                {% if pdf_url %}
                 <a class="link-arrow"
-                href="{{ obligation.document.file.url }}"
+                href="{{ pdf_url }}"
                 target="_blank"
                 rel="noopener">
                     Открыть исходный файл
@@ -126,65 +126,49 @@
         </div>
     </div>
 
-    {% if preservation_tables %}
+    {% if extracted_obligations %}
+    <div class="table-wrap">
+        <table class="preservation-table js-col-sort">
+            <thead>
+                <tr>
+                    <th>№ п/п</th>
+                    <th>Состав (перечень) видов работ</th>
+                    <th>Сроки (периодичность) проведения работ</th>
+                    <th>Примечание</th>
+                </tr>
+            </thead>
 
-        {% for group in preservation_tables %}
+            <tbody>
+                {% for item in extracted_obligations %}
+                <tr>
+                    <td style="text-align: center;">
+                        {{ forloop.counter }}.
+                    </td>
 
-        {% if group.table_group %}
-        <h3 style="margin: 16px 0 12px; overflow-wrap: anywhere;">
-            {{ group.table_group }}
-        </h3>
-        {% endif %}
+                    <td style="white-space: pre-line;">
+                        {{ item.work_name|default:item.source_quote|default:"—" }}
+                    </td>
 
-        <div class="table-wrap" style="margin-bottom: 16px;">
-            <table class="preservation-table">
-                <thead>
-                    <tr>
-                        <th>№ п/п</th>
-                        <th>Состав (перечень) видов работ</th>
-                        <th>Сроки (периодичность) проведения работ</th>
-                        <th>Примечание</th>
-                    </tr>
-                </thead>
+                    <td style="text-align: center; white-space: pre-line;">
+                        {{ item.deadline_raw|default:"—" }}
+                    </td>
 
-                <tbody>
-                    {% for item in group.rows %}
-                    <tr>
-                        <td style="text-align: center;">
-                            {{ item.row_number|default:forloop.counter }}.
-                        </td>
-
-                        <td style="white-space: pre-line;">
-                            {{ item.work_name|default:item.source_quote|default:"—" }}
-                        </td>
-
-                        <td style="text-align: center; white-space: pre-line;">
-                            {{ item.deadline_raw|default:"—" }}
-                        </td>
-
-                        {% if not item.note_covered %}
-                        <td rowspan="{{ item.note_rowspan|default:1 }}"
-                            style="vertical-align: top;
-                                   white-space: pre-line;
-                                   text-align: center;">
-                            {{ item.table_note|default_if_none:"" }}
-                        </td>
-                        {% endif %}
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-
-        {% endfor %}
+                    <td style="vertical-align: top;
+                            white-space: pre-line;
+                            text-align: center;">
+                        {{ item.table_note|default_if_none:"" }}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
 
     {% else %}
-
-        <div class="empty-state">
-            {% include "includes/icon.html" with name="obligations" %}
-            <p>Извлечённые сведения о работах отсутствуют.</p>
-        </div>
-
+    <div class="empty-state">
+        {% include "includes/icon.html" with name="obligations" %}
+        <p>Извлечённые сведения о работах отсутствуют.</p>
+    </div>
     {% endif %}
 </section>
 <section class="panel" style="margin-top: 16px;">

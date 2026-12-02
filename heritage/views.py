@@ -7,16 +7,19 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
+from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth.decorators import login_required
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.views import PasswordChangeView
 from django.core.paginator import Paginator
 from django.db import connection
-from django.db.models import F, Max, Q
-from django.http import HttpResponse, JsonResponse
+from django.db.models import OuterRef, Q, Subquery
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse
+from django.urls import reverse, reverse_lazy
 from django.utils import timezone
-from heritage.services.revocation import find_revoked_orders
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_POST
 
 from heritage.forms import (
     ControlVisitForm,
@@ -25,8 +28,13 @@ from heritage.forms import (
     ObligationEditForm,
     ObligationFilterForm,
     OrderSaveForm,
-    SubscriptionForm,
+    ProfileForm,
     VoidOrderForm,
+)
+from heritage.login_guard import (
+    LOCK_MESSAGE,
+    client_ip,
+    lock_active,
 )
 from heritage.models import (
     ACTIVE_OBLIGATION_STATUSES,
@@ -35,40 +43,41 @@ from heritage.models import (
     DocumentStatus,
     HeritageObject,
     LegalStatus,
-    Notification,
     Obligation,
     ObligationStatus,
     StaffNotice,
-    Subscription,
     Summary,
     VisitResult,
-    traffic_for,
 )
 from heritage.services.filters import apply_obligation_filters, filter_payload
 from heritage.services.ingestion import (
-    ingest_document,
     extract_order_preview,
+    ingest_document,
 )
 from heritage.services.notices import sync_staff_notices
 from heritage.services.object_search import rank_queryset
-from heritage.services.notifications import send_reminder
+from heritage.services.order_text import apply_order_text
 from heritage.services.orders import (
     OrderConflict,
     apply_legal_status,
+    level_label,
+    refresh_expired_orders,
     match_order,
-    normalize_work,
     restore_obligation,
     save_order,
     sync_deadline_from_works,
     void_obligation,
 )
+from heritage.services.places import filter_by_place, place_choices
 from heritage.services.priority import (
-    active_obligations,
+    OBLIGATION_SORTS,
+    _directed,
     annotate_object_priority,
     attention_obligations,
     order_obligations,
 )
 from heritage.services.rag import answer_question
+from heritage.services.revocation import find_revoked_orders
 from heritage.services.summaries import generate_summary
 from okn_core.errors import DocumentReadError, LLMError
 
@@ -100,10 +109,6 @@ def _make_doc_id(filename: str) -> str:
         counter += 1
 
     return candidate
-
-
-def _percent(part: int, total: int) -> int:
-    return round(part * 100 / total) if total else 0
 
 
 _MONTHS_RU = (
@@ -143,6 +148,61 @@ def _filtered_obligations(data: dict):
     )
 
 
+def login_view(request):
+    if request.user.is_authenticated:
+        return redirect("dashboard")
+
+    ip = client_ip(request)
+    error = ""
+    next_url = request.POST.get("next") or request.GET.get("next") or ""
+    if lock_active(ip):
+        error = LOCK_MESSAGE
+    elif request.method == "POST":
+        given_login = (request.POST.get("login") or "").strip()
+        given = request.POST.get("password") or ""
+        user = authenticate(request, username=given_login, password=given)
+        if user is not None and user.is_active:
+            login(request, user)
+            if next_url and url_has_allowed_host_and_scheme(
+                next_url,
+                allowed_hosts={request.get_host()},
+                require_https=request.is_secure(),
+            ):
+                return redirect(next_url)
+            return redirect("dashboard")
+        error = LOCK_MESSAGE if lock_active(ip) else "Неверный логин или пароль."
+    return render(
+        request,
+        "heritage/login.html",
+        {"error": error, "next": next_url},
+    )
+
+
+def logout_view(request):
+    if request.method == "POST":
+        logout(request)
+    return redirect("login")
+
+
+def profile_view(request):
+    form = ProfileForm(request.POST or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        request.user.username = form.cleaned_data["username"]
+        request.user.save(update_fields=["username"])
+        messages.success(request, "Логин изменён.")
+        return redirect("profile")
+    return render(request, "heritage/profile.html", {"form": form})
+
+
+class InspectorPasswordChangeView(PasswordChangeView):
+    template_name = "heritage/password_change.html"
+    success_url = reverse_lazy("profile")
+
+    def form_valid(self, form):
+        messages.success(self.request, "Пароль изменён.")
+        return super().form_valid(form)
+
+
 def health(request):
     """Публичный health-check для мониторинга."""
     try:
@@ -162,7 +222,6 @@ def _registered_objects():
         obligations__isnull=False
     ).distinct()
 
-@login_required
 def dashboard(request):
     today = timezone.localdate()
     sync_staff_notices(today)
@@ -183,7 +242,6 @@ def dashboard(request):
 
 
 
-@login_required
 def document_list(request):
     form = DocumentUploadForm(
         request.POST or None,
@@ -201,39 +259,66 @@ def document_list(request):
         document.save()
 
         try:
-            extract_order_preview(document)
+            preview = extract_order_preview(document)
 
-        except (DocumentReadError, LLMError, RuntimeError, ValueError):
+        except DocumentReadError as exc:
+            messages.error(request, str(exc))
+
+        except (LLMError, RuntimeError, ValueError):
             messages.error(
                 request,
-                "Не удалось автоматически извлечь данные "
-                "из документа. Повторите попытку "
-                "или заполните сведения вручную."
+                "Не удалось прочитать файл. "
+                "Заполните сведения вручную."
             )
 
         else:
-            messages.success(
-                request,
-                "Данные успешно извлечены. "
-                "Проверьте сведения перед сохранением."
-            )
+            if preview.get("found"):
+                messages.success(
+                    request,
+                    "Данные прочитаны из текста приказа. "
+                    "Проверьте сведения перед сохранением."
+                )
+            else:
+                messages.info(
+                    request,
+                    "В тексте документа нет реквизитов и сроков. "
+                    "Заполните сведения вручную."
+                )
 
         return redirect(
             "document_detail",
             pk=document.pk,
         )
 
-    documents = (
-        Document.objects.prefetch_related("obligations")
-        .order_by("-uploaded_at")
+    documents = Document.objects.prefetch_related("obligations").annotate(
+        order_number=Subquery(
+            Obligation.objects.filter(document=OuterRef("pk"))
+            .order_by("-issued_date", "-created_at")
+            .values("order_number")[:1]
+        )
     )
+    sort, direction = _sort_request(request, {"name", "uploaded", "order"})
+    if sort == "name":
+        documents = documents.order_by(_directed("filename", direction, text=True))
+    elif sort == "uploaded":
+        documents = documents.order_by(_directed("uploaded_at", direction))
+    elif sort == "order":
+        documents = documents.order_by(_directed("order_number", direction, numeric=True))
+    else:
+        documents = documents.order_by("-uploaded_at")
+    paginator = Paginator(documents, 50)
+    page = paginator.get_page(request.GET.get("page"))
 
     return render(
         request,
         "heritage/document_list.html",
         {
-            "documents": documents,
+            "page": page,
+            "documents": page.object_list,
+            "documents_count": paginator.count,
             "form": form,
+            "sort": sort,
+            "direction": direction if sort else "",
         },
     )
 
@@ -279,9 +364,10 @@ def _order_match_from_data(data: dict):
 
 
 def _document_text_note(document: Document) -> tuple[bool, str]:
-    """Локально прочитать PDF: фраза об утрате силы или просьба вписать сроки."""
+    """Фраза об утрате силы из текстового слоя. Скан без слоя ошибкой не считается."""
     from heritage.services.ingestion import _document_path
-    from okn_core.io import mentions_revocation, read_document
+    from heritage.services.order_text import text_layer
+    from okn_core.io import mentions_revocation
 
     try:
         path = _document_path(document)
@@ -289,84 +375,54 @@ def _document_text_note(document: Document) -> tuple[bool, str]:
         return False, ""
     if not path.exists():
         return False, ""
-    stamp = f"{path}:{path.stat().st_mtime_ns}:{path.stat().st_size}"
-    cached = (document.metadata or {}).get("text_note") or {}
-    if cached.get("stamp") == stamp:
-        return bool(cached.get("revocation")), cached.get("error") or ""
-    revocation = False
-    error = ""
-    try:
-        text = read_document(path)
-    except DocumentReadError as exc:
-        error = str(exc)
-    else:
-        revocation = mentions_revocation(text)
+    text = text_layer(path, ocr=False)
+    revocation = mentions_revocation(text)
     metadata = dict(document.metadata or {})
-    metadata["text_note"] = {"stamp": stamp, "revocation": revocation, "error": error}
-    document.metadata = metadata
-    document.save(update_fields=["metadata", "updated_at"])
-    return revocation, error
+    cached = metadata.get("text_note") or {}
+    if cached.get("error") or cached.get("revocation") != revocation:
+        metadata["text_note"] = {"revocation": revocation, "error": ""}
+        document.metadata = metadata
+        document.save(update_fields=["metadata", "updated_at"])
+    return revocation, ""
 
-def _group_preservation_tables(rows):
-    groups = {}
 
-    for item in rows:
-        item = item.copy()
-        table_id = item.get("table_id") or 1
 
-        if table_id not in groups:
-            groups[table_id] = {
-                "table_id": table_id,
-                "table_group": item.get("table_group"),
-                "rows": [],
-            }
+def _inside_directory(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
 
-        groups[table_id]["rows"].append(item)
 
-    for group in groups.values():
-        group_rows = group["rows"]
+def document_file(request, pk):
+    """PDF этого приказа: загрузка или скан корпуса. Чужие пути не отдаются."""
+    from heritage.services.order_text import document_pdf, materials_root
 
-        group_rows.sort(
-            key=lambda item: (
-                item.get("row_number") is None,
-                item.get("row_number") or 0,
-            )
-        )
+    document = get_object_or_404(Document, pk=pk)
+    found = document_pdf(document)
+    if found is None:
+        raise Http404
+    resolved = found.resolve()
+    corpus = materials_root() / "corpus"
+    allowed = _inside_directory(resolved, Path(settings.MEDIA_ROOT)) or _inside_directory(
+        resolved, materials_root()
+    )
+    if corpus.is_symlink() or corpus.exists():
+        allowed = allowed or _inside_directory(resolved, corpus)
+    if not allowed or resolved.suffix.lower() != ".pdf":
+        raise Http404
+    return FileResponse(resolved.open("rb"), content_type="application/pdf", filename=resolved.name)
 
-        # Проверяем корректность объединённых ячеек.
-        covered = 0
-        valid = True
 
-        for index, item in enumerate(group_rows):
-            span = item.get("note_rowspan") or 1
+def _pdf_url(document) -> str:
+    from heritage.services.order_text import document_pdf
 
-            if covered > 0:
-                if not item.get("note_covered") or span != 1:
-                    valid = False
-                    break
+    if document_pdf(document) is None:
+        return ""
+    return reverse("document_file", args=[document.pk])
 
-                covered -= 1
 
-            else:
-                if item.get("note_covered"):
-                    valid = False
-                    break
-
-                if span > len(group_rows) - index:
-                    valid = False
-                    break
-
-                covered = span - 1
-
-        # Если структура нарушена, отключаем объединение.
-        if not valid:
-            for item in group_rows:
-                item["note_rowspan"] = 1
-                item["note_covered"] = False
-
-    return [groups[key] for key in sorted(groups)]
-
-@login_required
 def document_detail(request, pk):
     document = get_object_or_404(Document, pk=pk)
 
@@ -501,39 +557,81 @@ def document_detail(request, pk):
                 )
 
             try:
-                extract_order_preview(document)
+                preview = extract_order_preview(document)
+
+            except DocumentReadError as exc:
+                messages.error(request, str(exc))
 
             except (
-                DocumentReadError,
                 LLMError,
                 RuntimeError,
                 ValueError,
             ):
                 messages.error(
                     request,
-                    "Не удалось автоматически извлечь "
-                    "данные из документа. "
-                    "Повторите попытку или заполните "
-                    "сведения вручную."
+                    "Не удалось прочитать файл. "
+                    "Заполните сведения вручную."
                 )
 
             else:
-                messages.success(
-                    request,
-                    "Данные успешно извлечены. "
-                    "Проверьте сведения перед сохранением."
-                )
+                if preview.get("found"):
+                    messages.success(
+                        request,
+                        "Данные прочитаны из текста приказа. "
+                        "Проверьте сведения перед сохранением."
+                    )
+                else:
+                    messages.info(
+                        request,
+                        "В тексте документа нет реквизитов и сроков. "
+                        "Заполните сведения вручную."
+                    )
 
             return redirect(
                 "document_detail",
                 pk=document.pk,
             )
 
+        elif action == "reread_deadlines":
+            pending = [
+                item
+                for item in document.obligations.all()
+                if not (item.project_works_raw or "").strip()
+                or not (item.production_works_raw or "").strip()
+            ]
+            if not pending:
+                messages.info(request, "Сроки работ уже заполнены.")
+                return redirect("document_detail", pk=document.pk)
+            filled = 0
+            for obligation in pending:
+                before = (
+                    (obligation.project_works_raw or "").strip(),
+                    (obligation.production_works_raw or "").strip(),
+                )
+                apply_order_text(obligation, ocr=True)
+                obligation.refresh_from_db()
+                after = (
+                    (obligation.project_works_raw or "").strip(),
+                    (obligation.production_works_raw or "").strip(),
+                )
+                if after != before and any(after):
+                    filled += 1
+            if filled:
+                sync_staff_notices()
+                messages.success(
+                    request,
+                    "Сроки прочитаны из приказа. Проверьте формулировки.",
+                )
+            else:
+                messages.info(request, "В скане срок не прочитан.")
+            url = reverse("document_detail", args=[document.pk])
+            return redirect(f"{url}?reread=1")
+
         # Переиндексация документа.
         elif action == "reindex":
 
             try:
-                result = ingest_document(
+                ingest_document(
                     document,
                     extract=False,
                 )
@@ -598,19 +696,25 @@ def document_detail(request, pk):
         == extraction_preview.get("condition_details")
         else []
     )
+    needs_deadline_reread = any(
+        not (item.project_works_raw or "").strip()
+        or not (item.production_works_raw or "").strip()
+        for item in obligations
+    )
     return render(
         request,
         "heritage/document_detail.html",
         {
             "document": document,
+            "pdf_url": _pdf_url(document),
             "obligations": obligations,
             "is_saved": is_saved,
+            "needs_deadline_reread": needs_deadline_reread,
+            "reread_attempted": request.GET.get("reread") == "1",
             "extracted_obligations": (
                 document.metadata or {}
             ).get("extracted_obligations", []),
-            "preservation_tables": _group_preservation_tables(
-                metadata.get("extracted_obligations", [])
-            ),
+
             "order_form": order_form,
             "level_source_pages": level_source_pages,
             "details_source_pages": details_source_pages,
@@ -622,6 +726,43 @@ def document_detail(request, pk):
     )
 
 
+@require_POST
+def document_delete(request, pk):
+    """Удалить документ, его обязательства и осиротевшие объекты."""
+    document = get_object_or_404(Document, pk=pk)
+    label = document.filename or document.doc_id
+    object_ids = list(
+        document.obligations.values_list("object_id", flat=True).distinct()
+    )
+    upload = document.file if document.file else None
+
+    document.delete()
+
+    if upload:
+        try:
+            upload.delete(save=False)
+        except OSError:
+            messages.warning(
+                request,
+                "Документ удалён, но файл не удалось удалить с диска.",
+            )
+
+    deleted_objects = 0
+    if object_ids:
+        deleted_objects, _ = HeritageObject.objects.filter(
+            pk__in=object_ids,
+            obligations__isnull=True,
+        ).delete()
+
+    messages.success(request, f"Документ «{label}» удалён.")
+    if deleted_objects:
+        messages.info(
+            request,
+            f"Также удалено объектов без других приказов: {deleted_objects}.",
+        )
+    return redirect("document_list")
+
+
 _OBJECT_SORTS = {
     "name": "name",
     "priority": "object_rank",
@@ -629,7 +770,35 @@ _OBJECT_SORTS = {
     "region": "region",
     "type": "object_type",
     "obligations": "obligation_count",
+    "order": "current_order_number",
 }
+
+
+def _sort_request(request, allowed: set[str]) -> tuple[str, str]:
+    sort = (request.GET.get("sort") or "").strip()
+    if sort not in allowed:
+        sort = ""
+    direction = "desc" if request.GET.get("dir") == "desc" else "asc"
+    return sort, direction
+
+
+def _catalog_choices() -> dict:
+    objects = _registered_objects()
+    return {
+        "regions": place_choices(objects),
+        "object_types": objects.exclude(object_type="")
+        .values_list("object_type", flat=True)
+        .distinct()
+        .order_by("object_type"),
+        "kinds": objects.exclude(kind="")
+        .values_list("kind", flat=True)
+        .distinct()
+        .order_by("kind"),
+        "categories": objects.exclude(category="")
+        .values_list("category", flat=True)
+        .distinct()
+        .order_by("category"),
+    }
 _OBJECT_PRIORITIES = {
     "overdue": "Просрочено",
     "critical": "Критично",
@@ -639,7 +808,6 @@ _OBJECT_PRIORITIES = {
 }
 
 
-@login_required
 def object_list(request):
     q = request.GET.get("q", "").strip()
     region = request.GET.get("region", "").strip()
@@ -657,14 +825,21 @@ def object_list(request):
         deadline_raw = ""
     obligations_raw = request.GET.get("obligations", "").strip()
     obligations_count = int(obligations_raw) if obligations_raw.isdigit() else None
-    sort = request.GET.get("sort", "").strip()
-    if sort not in _OBJECT_SORTS:
-        sort = ""
-    direction = "desc" if request.GET.get("dir") == "desc" else "asc"
+    sort, direction = _sort_request(request, set(_OBJECT_SORTS))
 
-    objects = annotate_object_priority(_registered_objects())
+    objects = annotate_object_priority(_registered_objects()).annotate(
+        current_order_number=Subquery(
+            Obligation.objects.filter(
+                object=OuterRef("pk"),
+                legal_status=LegalStatus.ACTIVE,
+                status__in=ACTIVE_OBLIGATION_STATUSES,
+            )
+            .order_by("-issued_date", "-created_at")
+            .values("order_number")[:1]
+        )
+    )
     if region:
-        objects = objects.filter(region=region)
+        objects = filter_by_place(objects, region)
     if object_type:
         objects = objects.filter(object_type=object_type)
     if category:
@@ -701,12 +876,27 @@ def object_list(request):
     elif q:
         objects = objects.filter(text_query)
     if not semantic:
-        if sort:
-            field = _OBJECT_SORTS[sort]
-            if direction == "desc":
-                field = f"-{field}"
-            objects = objects.order_by(field, "name")
         objects = objects.prefetch_related("obligations")
+        if sort == "region":
+            objects = sorted(
+                objects,
+                key=lambda item: (
+                    (item.shown_place or "").casefold(),
+                    item.name.casefold(),
+                ),
+                reverse=direction == "desc",
+            )
+        elif sort:
+            field = _OBJECT_SORTS[sort]
+            objects = objects.order_by(
+                _directed(
+                    field,
+                    direction,
+                    text=field in {"name", "region", "object_type"},
+                    numeric=field == "current_order_number",
+                ),
+                "name",
+            )
     paginator = Paginator(objects, 50)
     page = paginator.get_page(request.GET.get("page"))
     return render(
@@ -726,27 +916,12 @@ def object_list(request):
             "obligations": "" if obligations_count is None else str(obligations_count),
             "sort": sort,
             "direction": direction if sort else "",
-            "regions": _registered_objects().exclude(region="")
-            .values_list("region", flat=True)
-            .distinct()
-            .order_by("region"),
-            "object_types": _registered_objects().exclude(object_type="")
-            .values_list("object_type", flat=True)
-            .distinct()
-            .order_by("object_type"),
-            "categories": _registered_objects().exclude(category="")
-            .values_list("category", flat=True)
-            .distinct()
-            .order_by("category"),
-            "kinds": _registered_objects().exclude(kind="")
-            .values_list("kind", flat=True)
-            .distinct()
-            .order_by("kind"),
+            "level_label": level_label(category),
+            **_catalog_choices(),
         },
     )
 
 
-@login_required
 def object_detail(request, pk):
     heritage_object = get_object_or_404(_registered_objects(), pk=pk)
     related = heritage_object.obligations.select_related("document")
@@ -765,17 +940,36 @@ def object_detail(request, pk):
     )
 
 
-@login_required
+def _obligation_list_form(request):
+    """Пустой период и актуальность не прячут старые годы."""
+    params = request.GET.copy()
+    if not (params.get("legal") or "").strip():
+        params["legal"] = "all"
+    if (params.get("scope") or "").strip() in {"", "working"}:
+        params["scope"] = "all"
+    return ObligationFilterForm(params)
+
+
 def obligation_list(request):
+    refresh_expired_orders()
     today = timezone.localdate()
-    form = ObligationFilterForm(request.GET or None)
+    form = _obligation_list_form(request)
     data = form.cleaned_data if form.is_valid() else {
-        "legal": "active",
+        "legal": "all",
+        "scope": "all",
         "sort": "priority",
     }
+    data = dict(data)
+    sort = (data.get("sort") or "").strip()
+    if sort not in OBLIGATION_SORTS:
+        sort = "priority"
+    data["sort"] = sort
+    if request.GET.get("dir") in {"asc", "desc"}:
+        data["dir"] = request.GET.get("dir")
     obligations = _filtered_obligations(data)
     paginator = Paginator(obligations, 50)
     page = paginator.get_page(request.GET.get("page"))
+    column_sort = sort if request.GET.get("sort") in OBLIGATION_SORTS else ""
     return render(
         request,
         "heritage/obligation_list.html",
@@ -784,6 +978,9 @@ def obligation_list(request):
             "form": form,
             "total": obligations.count(),
             "today": today,
+            "sort": column_sort,
+            "direction": data.get("dir") or "",
+            **_catalog_choices(),
         },
     )
 
@@ -842,7 +1039,13 @@ def _save_obligation_card(obligation: Obligation, form: ObligationEditForm) -> O
     return obligation
 
 
-@login_required
+def _signed_user(request):
+    user = getattr(request, "user", None)
+    if getattr(user, "is_authenticated", False):
+        return user
+    return None
+
+
 def obligation_detail(request, pk):
     obligation = get_object_or_404(
         Obligation.objects.select_related("object", "document"), pk=pk
@@ -854,7 +1057,7 @@ def obligation_detail(request, pk):
         if action == "complete":
             obligation.status = ObligationStatus.COMPLETED
             obligation.completed_at = timezone.now()
-            obligation.completed_by = request.user
+            obligation.completed_by = _signed_user(request)
             obligation.save(
                 update_fields=["status", "completed_at", "completed_by", "updated_at"]
             )
@@ -897,7 +1100,7 @@ def obligation_detail(request, pk):
                 if visit.result == VisitResult.DONE:
                     obligation.status = ObligationStatus.COMPLETED
                     obligation.completed_at = timezone.now()
-                    obligation.completed_by = request.user
+                    obligation.completed_by = _signed_user(request)
                     obligation.save(
                         update_fields=[
                             "status",
@@ -959,48 +1162,17 @@ def obligation_detail(request, pk):
                         )
 
             return redirect("obligation_detail", pk=obligation.pk)
-        if action == "remind":
-            subscription = (
-                Subscription.objects.filter(user=request.user, active=True)
-                .order_by("-created_at")
-                .first()
-            )
-            notification = send_reminder(
-                obligation,
-                threshold="manual",
-                subscription=subscription,
-                user_id=request.user.id,
-            )
-            if notification.status == "sent":
-                messages.success(request, "Напоминание отправлено в Telegram и записано в журнал.")
-            elif notification.status == "failed":
-                messages.error(
-                    request,
-                    "Напоминание записано, но Telegram не принял сообщение. Смотрите журнал.",
-                )
-            else:
-                messages.info(
-                    request,
-                    "Напоминание записано в журнал. Внешняя отправка не настроена.",
-                )
-            return redirect("obligation_detail", pk=obligation.pk)
 
-    reminders = Notification.objects.filter(payload__obligation_id=str(obligation.pk))[:8]
     return render(
         request,
         "heritage/obligation_detail.html",
         {
             "obligation": obligation,
+            "pdf_url": _pdf_url(obligation.document),
             "form": form,
             "extracted_obligations": (
                 obligation.document.metadata or {}
             ).get("extracted_obligations", []),
-            "preservation_tables": _group_preservation_tables(
-                (obligation.document.metadata or {}).get(
-                    "extracted_obligations", []
-                )
-            ),
-            "reminders": reminders,
             "visits": obligation.visits.all(),
             "visit_form": ControlVisitForm(initial={"visited_on": timezone.localdate()}),
             "void_form": VoidOrderForm(initial={"voided_on": timezone.localdate()}),
@@ -1008,7 +1180,6 @@ def obligation_detail(request, pk):
     )
 
 
-@login_required
 def rag_chat(request):
     question = ""
     result = None
@@ -1038,7 +1209,6 @@ def rag_chat(request):
     )
 
 
-@login_required
 def summary_from_filter(request):
     if request.method != "POST":
         return redirect("obligation_list")
@@ -1058,36 +1228,25 @@ def summary_from_filter(request):
     return redirect("summary_list")
 
 
-@login_required
 def map_view(request):
     today = timezone.localdate()
     form = MapFilterForm(request.GET or None)
     data = form.cleaned_data if form.is_valid() else {}
-    objects = _registered_objects()
+    objects = annotate_object_priority(_registered_objects())
     if data.get("region"):
-        objects = objects.filter(region=data["region"])
+        objects = filter_by_place(objects, data["region"])
     if data.get("object_type"):
         objects = objects.filter(object_type=data["object_type"])
-    zone = data.get("priority") or ""
-    current_orders = Q(
-        obligations__status__in=ACTIVE_OBLIGATION_STATUSES,
-        obligations__legal_status=LegalStatus.ACTIVE,
-    )
-    if zone == "overdue":
-        objects = objects.filter(current_orders, obligations__deadline__lt=today)
-    elif zone == "critical":
-        objects = objects.filter(
-            current_orders,
-            obligations__deadline__gte=today,
-            obligations__deadline__lte=today + timedelta(days=20),
-        )
-    elif zone == "warning":
-        objects = objects.filter(
-            current_orders,
-            obligations__deadline__gt=today + timedelta(days=20),
-            obligations__deadline__lte=today + timedelta(days=30),
-        )
-    objects = objects.distinct().prefetch_related("obligations").order_by("name")
+    rank = {
+        "overdue": 0,
+        "critical": 1,
+        "warning": 2,
+        "planned": 3,
+        "none": 4,
+    }.get(data.get("priority") or "")
+    if rank is not None:
+        objects = objects.filter(object_rank=rank)
+    objects = objects.prefetch_related("obligations").order_by("name")
     rows = []
     points = []
     zone_labels = {
@@ -1097,16 +1256,19 @@ def map_view(request):
         "ok": "Больше 30 дней",
         "none": "Без срока",
     }
+    rank_traffic = {0: "overdue", 1: "critical", 2: "warning", 3: "ok", 4: "none"}
     for item in objects:
         related = [
             ob
             for ob in item.obligations.all()
             if ob.is_active and ob.legal_status == LegalStatus.ACTIVE
         ]
-        dated = [ob.deadline for ob in related if ob.deadline]
-        nearest = min(dated) if dated else None
-        traffic = traffic_for(nearest, today)
-        current = max(related, key=lambda ob: (ob.issued_date or date.min, ob.created_at)) if related else None
+        traffic = rank_traffic.get(item.object_rank, "none")
+        current = (
+            max(related, key=lambda ob: (ob.issued_date or date.min, ob.created_at))
+            if related
+            else None
+        )
         row = {
             "object": item,
             "order": current,
@@ -1123,11 +1285,12 @@ def map_view(request):
                     "lon": float(item.lon),
                     "traffic": traffic,
                     "url": reverse("object_detail", args=[item.pk]),
-                    "region": item.region,
+                    "region": item.shown_place,
                     "object_type": item.object_type,
                     "precision": item.place_label(),
                 }
             )
+    catalog = _catalog_choices()
     return render(
         request,
         "heritage/map.html",
@@ -1135,19 +1298,13 @@ def map_view(request):
             "form": form,
             "rows": rows,
             "points": points,
-            "regions": _registered_objects().exclude(region="")
-            .values_list("region", flat=True)
-            .distinct()
-            .order_by("region"),
-            "object_types": _registered_objects().exclude(object_type="")
-            .values_list("object_type", flat=True)
-            .distinct()
-            .order_by("object_type"),
+            "regions": catalog["regions"],
+            "object_types": catalog["object_types"],
+            "today": today,
         },
     )
 
 
-@login_required
 def calendar_view(request):
     today = timezone.localdate()
     raw_month = (request.GET.get("month") or "").strip()
@@ -1214,30 +1371,6 @@ def calendar_view(request):
     )
 
 
-@login_required
-def subscription_view(request):
-    subscription = (
-        Subscription.objects.filter(user=request.user).order_by("-created_at").first()
-    )
-    form = SubscriptionForm(request.POST or None, instance=subscription)
-    if request.method == "POST" and form.is_valid():
-        saved = form.save(commit=False)
-        saved.user = request.user
-        saved.save()
-        messages.success(request, "Подписка сохранена.")
-        return redirect("subscription")
-
-    notifications = Notification.objects.filter(
-        Q(subscription__user=request.user) | Q(payload__user_id=request.user.id)
-    ).select_related("subscription")[:40]
-    return render(
-        request,
-        "heritage/subscription.html",
-        {"form": form, "notifications": notifications, "subscription": subscription},
-    )
-
-
-@login_required
 def summary_list(request):
     if request.method == "POST":
         status = request.POST.get("status") or ObligationStatus.IN_PROGRESS
@@ -1264,7 +1397,6 @@ def summary_list(request):
     )
 
 
-@login_required
 def summary_download(request, pk):
     summary = get_object_or_404(Summary, pk=pk)
     response = HttpResponse(summary.content_md, content_type="text/markdown; charset=utf-8")
@@ -1274,13 +1406,12 @@ def summary_download(request, pk):
     return response
 
 
-@login_required
 def archive_list(request):
+    refresh_expired_orders()
     q = (request.GET.get("q") or "").strip()
     orders = (
         Obligation.objects.exclude(legal_status=LegalStatus.ACTIVE)
         .select_related("object", "document")
-        .order_by("-voided_on", "-issued_date", "object__name")
     )
     if q:
         orders = orders.filter(
@@ -1289,23 +1420,55 @@ def archive_list(request):
             | Q(order_number__icontains=q)
             | Q(void_reason__icontains=q)
         )
+    sort, direction = _sort_request(request, {"object", "order", "date"})
+    if sort == "object":
+        orders = orders.order_by(_directed("object__name", direction, text=True))
+    elif sort == "order":
+        orders = orders.order_by(_directed("order_number", direction, numeric=True))
+    elif sort == "date":
+        orders = orders.order_by(
+            _directed("voided_on", direction),
+            _directed("issued_date", direction),
+        )
+    else:
+        orders = orders.order_by("-voided_on", "-issued_date", "object__name")
     paginator = Paginator(orders, 50)
     page = paginator.get_page(request.GET.get("page"))
     return render(
         request,
         "heritage/archive_list.html",
-        {"page": page, "q": q, "total": orders.count()},
+        {
+            "page": page,
+            "q": q,
+            "total": orders.count(),
+            "sort": sort,
+            "direction": direction if sort else "",
+        },
     )
 
 
-@login_required
 def notice_list(request):
     sync_staff_notices()
     notices = StaffNotice.objects.filter(active=True).select_related(
         "obligation", "obligation__object"
     )
+    sort, direction = _sort_request(request, {"object", "kind", "deadline"})
+    if sort == "object":
+        notices = notices.order_by(
+            _directed("obligation__object__name", direction, text=True)
+        )
+    elif sort == "kind":
+        notices = notices.order_by(_directed("kind", direction, text=True))
+    elif sort == "deadline":
+        notices = notices.order_by(_directed("obligation__deadline", direction))
+    paginator = Paginator(notices, 50)
+    page = paginator.get_page(request.GET.get("page"))
     return render(
         request,
         "heritage/notice_list.html",
-        {"notices": notices},
+        {
+            "page": page,
+            "sort": sort,
+            "direction": direction if sort else "",
+        },
     )

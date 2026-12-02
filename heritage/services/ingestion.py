@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,9 +17,16 @@ from heritage.models import (
     DocumentStatus,
     ExtractionRun,
 )
+from heritage.services.order_text import facts_from_order_text, text_layer
+from heritage.services.orders import (
+    address_from_order,
+    order_number_from_text,
+    parse_order_title,
+)
 from heritage.services.runtime import get_llm_client, get_settings, get_vector_store
 from okn_core.chunking import chunk_document, split_pages
 from okn_core.config import PROJECT_ROOT
+from okn_core.errors import DocumentReadError
 from okn_core.extraction import ExtractionService
 from okn_core.io import read_document
 from okn_core.schemas import ExtractionResult
@@ -55,6 +63,11 @@ class IngestResult:
 
 
 def _document_path(document: Document) -> Path:
+    from heritage.services.order_text import document_pdf
+
+    found = document_pdf(document)
+    if found is not None:
+        return found
     if document.file:
         return Path(document.file.path)
     if document.source_path:
@@ -135,19 +148,127 @@ def ingest_document(
         extraction=extraction,
     )
 
+_QUOTE_RE = re.compile(r"«([^»]+)»")
+
+
+def _order_text(path: Path) -> str:
+    """Текст приказа. Скан PDF читается локально, пока не найдены сроки работ."""
+
+    if path.suffix.lower() == ".pdf":
+        return text_layer(path, ocr=True, fold=False)
+    return read_document(path)
+
+
+def _iso(value) -> str:
+    return value.isoformat() if value else ""
+
+
+_RU_MONTHS = {
+    "января": 1,
+    "февраля": 2,
+    "марта": 3,
+    "апреля": 4,
+    "мая": 5,
+    "июня": 6,
+    "июля": 7,
+    "августа": 8,
+    "сентября": 9,
+    "октября": 10,
+    "ноября": 11,
+    "декабря": 12,
+}
+_RU_DATE_RE = re.compile(
+    r"от\s+(\d{1,2})\s+([а-яё]{3,12})\s+(\d{4})",
+    re.IGNORECASE,
+)
+_LAW_NAME_RE = re.compile(r"^об\s+объектах\b", re.IGNORECASE)
+
+
+def _issued_date(text: str) -> str:
+    """Дата из шапки приказа. Даты законов и постановлений ниже не брать."""
+
+    from datetime import date
+
+    from heritage.services.orders import parse_date
+
+    head = text or ""
+    preamble = re.search(r"в\s+соответствии", head, re.IGNORECASE)
+    if preamble:
+        head = head[: preamble.start()]
+    numeric = re.search(
+        r"приказ\s+от\s+(\d{2}\.\d{2}\.\d{4})",
+        head,
+        re.IGNORECASE,
+    )
+    if numeric:
+        found = parse_date(numeric.group(1))
+        if found:
+            return found.isoformat()
+    match = _RU_DATE_RE.search(head)
+    if match is None:
+        return ""
+    day = int(match.group(1))
+    month = _RU_MONTHS.get(match.group(2).casefold().replace("ё", "е"))
+    year = int(match.group(3))
+    if month is None or not 1 <= day <= 31:
+        return ""
+    try:
+        return date(year, month, day).isoformat()
+    except ValueError:
+        return ""
+
+
+def _object_name(text: str) -> str:
+    for match in _QUOTE_RE.finditer(text or ""):
+        name = " ".join(match.group(1).split())
+        if _LAW_NAME_RE.match(name):
+            continue
+        return name[:500]
+    return ""
+
+
+def preview_from_order_text(text: str, filename: str = "") -> dict:
+    """Поля карточки из уже прочитанного текста приказа."""
+
+    parsed = parse_order_title(text)
+    facts = facts_from_order_text(text)
+    preview = {
+        "registration_number": facts.get("registration_number") or "",
+        "order_number": order_number_from_text(text, filename),
+        "object_name": _object_name(text),
+        "address": address_from_order(text),
+        "category": parsed.category or "",
+        "kind": parsed.kind or "",
+        "issued_date": _issued_date(text),
+        "project_works_raw": facts.get("project_works_raw") or "",
+        "project_works_date": _iso(facts.get("project_works_date")),
+        "production_works_raw": facts.get("production_works_raw") or "",
+        "production_works_date": _iso(facts.get("production_works_date")),
+    }
+    preview["found"] = any(preview.values())
+    return preview
+
+
 def extract_order_preview(document: Document) -> dict:
-    """Извлечь данные без создания объектов и обязательств."""
+    """Заполнить карточку из текста приказа, без вызова модели."""
 
     path = _document_path(document)
-    text = read_document(path)
-
-    result = ExtractionService(get_llm_client()).extract(
+    text = _order_text(path)
+    if not text.strip():
+        raise DocumentReadError(
+            "Скан не удалось распознать. Заполните сведения вручную."
+        )
+    preview = preview_from_order_text(
         text,
-        document_id=document.doc_id,
-        cache=False,
+        document.filename or path.name,
     )
-
-    return _save_extraction_preview(document, result)
+    metadata = dict(document.metadata or {})
+    metadata["extraction_preview"] = {
+        key: value for key, value in preview.items() if key != "found"
+    }
+    document.metadata = metadata
+    document.save(update_fields=["metadata", "updated_at"])
+    return preview
 
 
 @transaction.atomic

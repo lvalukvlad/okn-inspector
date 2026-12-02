@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .errors import DocumentReadError
@@ -80,37 +82,89 @@ def _read_pdf(path: Path) -> str:
     )
 
 
+def _pdf_page_count(path: Path) -> int:
+    try:
+        result = subprocess.run(
+            ["pdfinfo", str(path)],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        for line in result.stdout.splitlines():
+            if line.startswith("Pages:"):
+                return int(line.split()[1])
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    try:
+        from pypdf import PdfReader
+
+        return len(PdfReader(str(path)).pages)
+    except Exception:
+        return 0
+
+
+def _ocr_page(path: Path, page: int, folder: Path) -> str:
+    image = folder / f"page-{page}.png"
+    try:
+        rendered = subprocess.run(
+            [
+                "pdftoppm",
+                "-f",
+                str(page),
+                "-l",
+                str(page),
+                "-png",
+                "-r",
+                "150",
+                "-singlefile",
+                str(path),
+                str(image.with_suffix("")),
+            ],
+            check=False,
+            capture_output=True,
+            timeout=60,
+        )
+        if rendered.returncode != 0 or not image.exists():
+            return ""
+        result = subprocess.run(
+            ["tesseract", str(image), "stdout", "-l", "rus+eng"],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+        )
+    except (subprocess.SubprocessError, OSError, UnicodeDecodeError):
+        return ""
+    finally:
+        image.unlink(missing_ok=True)
+    text = (result.stdout or "").strip()
+    if not text:
+        return ""
+    return f"===== СТРАНИЦА {page} =====\n{text}"
+
+
 def _ocr_pdf(path: Path) -> str:
     if shutil.which("pdftoppm") is None or shutil.which("tesseract") is None:
         return ""
+    total = _pdf_page_count(path)
+    if total <= 0:
+        return ""
+    try:
+        workers = int(os.getenv("OKN_OCR_WORKERS", "4"))
+    except ValueError:
+        workers = 4
+    workers = max(1, min(workers, total))
     with tempfile.TemporaryDirectory() as tmp:
-        prefix = str(Path(tmp) / "page")
-        try:
-            subprocess.run(
-                ["pdftoppm", "-png", "-r", "150", str(path), prefix],
-                check=True,
-                capture_output=True,
-                timeout=180,
+        folder = Path(tmp)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            pages = pool.map(
+                lambda page: _ocr_page(path, page, folder),
+                range(1, total + 1),
             )
-        except (subprocess.SubprocessError, OSError):
-            return ""
-        chunks: list[str] = []
-        for index, image in enumerate(sorted(Path(tmp).glob("page*.png")), start=1):
-            try:
-                result = subprocess.run(
-                    ["tesseract", str(image), "stdout", "-l", "rus+eng"],
-                    check=True,
-                    capture_output=True,
-                    timeout=120,
-                    text=True,
-                    encoding="utf-8",
-                )
-            except (subprocess.SubprocessError, OSError):
-                continue
-            text = (result.stdout or "").strip()
-            if text:
-                chunks.append(f"===== СТРАНИЦА {index} =====\n{text}")
-        return "\n\n".join(chunks)
+            chunks = [page for page in pages if page]
+    return "\n\n".join(chunks)
 
 
 def _read_docx(path: Path) -> str:

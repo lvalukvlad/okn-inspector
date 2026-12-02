@@ -10,10 +10,7 @@
     </div>
 
     <div class="head-actions">
-        <span class="badge outline">
-            {% include "includes/icon.html" with name="documents" %}
-            {{ documents|length }} в базе
-        </span>
+        <span class="badge outline">{% include "includes/icon.html" with name="documents" %} {{ documents_count }} в базе</span>
     </div>
 </div>
 
@@ -49,7 +46,6 @@
                     <p>{{ error }}</p>
                 {% endfor %}
             {% endfor %}
-
             {% for error in form.non_field_errors %}
                 <p>{{ error }}</p>
             {% endfor %}
@@ -62,11 +58,6 @@
                 После загрузки проверьте извлечённые сведения
                 и сохраните карточку приказа.
             </p>
-
-            <button class="button button-primary" type="submit">
-                {% include "includes/icon.html" with name="upload" %}
-                Загрузить
-            </button>
 
         </div>
 
@@ -83,67 +74,48 @@
 
     {% if documents %}
 
-    <div class="doc-feed">
-
-        {% for doc in documents %}
-        {% with order=doc.primary_obligation %}
-
-        <a class="doc-feed-item"
-           href="{% url 'document_detail' doc.pk %}">
-
-            <div class="doc-feed-content">
-
-                <div class="doc-feed-title">
-                    {{ doc.filename|default:doc.doc_id }}
-                </div>
-
-                {% if order %}
-                <div class="cell-sub">
-
-                    {% if order.order_number %}
-                        №{{ order.order_number }}
+    <div class="table-wrap">
+        <table>
+            <thead><tr>
+                <th>{% include "heritage/_sort_link.html" with key="name" label="Файл" %}</th>
+                <th>{% include "heritage/_sort_link.html" with key="order" label="Приказ" %}</th>
+                <th>{% include "heritage/_sort_link.html" with key="uploaded" label="Загружен" %}</th>
+            </tr></thead>
+            <tbody>
+            {% for doc in documents %}
+            {% with order=doc.primary_obligation %}
+            <tr>
+                <td>
+                    <a class="cell-main" href="{% url 'document_detail' doc.pk %}">{{ doc.filename|default:doc.doc_id }}</a>
+                </td>
+                <td>
+                    {% if order and order.order_number %}
+                    <a class="cell-main" href="{% url 'document_detail' doc.pk %}">№{{ order.order_number }}</a>
+                    {% else %}
+                    <span class="muted">—</span>
                     {% endif %}
-
-                    {% if order.issued_date %}
-                        {% if order.order_number %} · {% endif %}
-                        {{ order.issued_date|date:"d.m.Y" }}
+                    {% if order %}
+                    <div class="cell-sub">
+                        {% if order.issued_date %}{{ order.issued_date|date:"d.m.Y" }}{% endif %}
+                        {% if order.valid_until %}{% if order.issued_date %} · {% endif %}до {{ order.valid_until|date:"d.m.Y" }}{% endif %}
+                    </div>
                     {% endif %}
-
-                    {% if order.valid_until %}
-                        {% if order.order_number or order.issued_date %}
-                            ·
-                        {% endif %}
-                        до {{ order.valid_until|date:"d.m.Y" }}
-                    {% endif %}
-
-                </div>
-                {% endif %}
-
-            </div>
-
-            <div class="doc-feed-meta">
-
-                <span>
+                </td>
+                <td>
                     {{ doc.uploaded_at|date:"d.m.Y" }}
-                </span>
-
-                {% if order %}
-                    <span class="badge document-saved">
-                        Сохранён
-                    </span>
-                {% else %}
-                    <span class="badge document-uploaded">
-                        Загружен
-                    </span>
-                {% endif %}
-
-            </div>
-
-        </a>
-
-        {% endwith %}
-        {% endfor %}
-
+                    <div>
+                        {% if order %}
+                        <span class="badge document-saved">Сохранён</span>
+                        {% else %}
+                        <span class="badge document-uploaded">Загружен</span>
+                        {% endif %}
+                    </div>
+                </td>
+            </tr>
+            {% endwith %}
+            {% endfor %}
+            </tbody>
+        </table>
     </div>
 
     {% else %}
@@ -156,4 +128,5 @@
     {% endif %}
 
 </section>
+{% include "heritage/_pagination.html" with page=page %}
 {% endblock %}

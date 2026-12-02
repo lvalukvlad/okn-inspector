@@ -73,7 +73,7 @@ class Settings:
     fallback_model: str | None = "openai/gpt-4o-mini"
     llm_thinking: bool = False
     app_name: str = "OKN Inspector"
-    app_url: str = "http://localhost:8501"
+    app_url: str = "http://localhost:8000"
     request_timeout: float = 60.0
     max_retries: int = 3
     cache_enabled: bool = True
@@ -175,7 +175,7 @@ class Settings:
             fallback_model=fallback_model,
             llm_thinking=llm_thinking,
             app_name=_env("APP_NAME", "OKN Inspector") or "OKN Inspector",
-            app_url=_env("APP_URL", "http://localhost:8501") or "http://localhost:8501",
+            app_url=_env("APP_URL", "http://localhost:8000") or "http://localhost:8000",
             request_timeout=_env_float("REQUEST_TIMEOUT", 60.0),
             max_retries=_env_int("MAX_RETRIES", 3),
             cache_enabled=_env_bool("CACHE_ENABLED", True),

@@ -115,10 +115,9 @@ class ExtractionService:
                 f"{removed_count}"
             )
 
-        # Восстанавливаем порядок таблиц и строк внутри них.
+        # Восстанавливаем порядок строк исходной таблицы.
         result.objects.sort(
             key=lambda item: (
-                item.table_id,
                 item.row_number is None,
                 item.row_number or 0,
             )
