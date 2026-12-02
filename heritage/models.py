@@ -74,6 +74,17 @@ class ConditionLevel(models.TextChoices):
     UNKNOWN = "unknown", "Не определено"
 
 
+class SubscriptionFrequency(models.TextChoices):
+    DAILY = "daily", "Ежедневно"
+    WEEKLY = "weekly", "Еженедельно"
+    MONTHLY = "monthly", "Ежемесячно"
+
+
+class NotificationChannel(models.TextChoices):
+    TELEGRAM = "telegram", "Telegram"
+    EMAIL = "email", "Email"
+
+
 class UUIDModel(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
@@ -170,12 +181,6 @@ class HeritageObject(UUIDModel, TimestampedModel):
     def place_label(self) -> str:
         precision = ((self.metadata or {}).get("geocode") or {}).get("precision")
         return {"house": "дом", "street": "улица"}.get(precision or "", "")
-
-    @property
-    def shown_place(self) -> str:
-        from heritage.services.places import shown_place
-
-        return shown_place(self.address, self.region)
 
     def current_order(self):
         active = [
@@ -482,6 +487,63 @@ class WorkItem(UUIDModel, TimestampedModel):
         return self.title
 
 
+class Subscription(UUIDModel, TimestampedModel):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="subscriptions",
+        verbose_name="Пользователь",
+    )
+    filter_json = models.JSONField(default=dict, blank=True)
+    frequency = models.CharField(
+        max_length=32,
+        choices=SubscriptionFrequency.choices,
+        default=SubscriptionFrequency.WEEKLY,
+    )
+    channel = models.CharField(
+        max_length=32,
+        choices=NotificationChannel.choices,
+        default=NotificationChannel.TELEGRAM,
+    )
+    telegram_chat_id = models.CharField(
+        max_length=64,
+        blank=True,
+        verbose_name="Telegram chat id",
+    )
+    active = models.BooleanField(default=True)
+    next_run_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Подписка"
+        verbose_name_plural = "Подписки"
+
+    def __str__(self) -> str:
+        return f"{self.user} / {self.get_frequency_display()}"
+
+
+class Notification(UUIDModel, TimestampedModel):
+    subscription = models.ForeignKey(
+        Subscription,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+        null=True,
+        blank=True,
+    )
+    sent_at = models.DateTimeField(null=True, blank=True)
+    channel = models.CharField(max_length=32, choices=NotificationChannel.choices)
+    status = models.CharField(max_length=32, default="pending")
+    payload = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Уведомление"
+        verbose_name_plural = "Уведомления"
+
+    def __str__(self) -> str:
+        return f"{self.channel}: {self.status}"
+
+
 class VisitResult(models.TextChoices):
     IN_PROGRESS = "in_progress", "Работы ведутся"
     NOT_STARTED = "not_started", "Работы не ведутся"
@@ -606,18 +668,3 @@ class RiskScore(UUIDModel, TimestampedModel):
 
     def __str__(self) -> str:
         return f"{self.obligation} / {self.risk_level}"
-
-
-class LoginThrottle(models.Model):
-    """Счётчик неверных входов с одного адреса. Общий для инспекции и админки."""
-
-    ip = models.CharField("Адрес", max_length=64, unique=True)
-    failures = models.PositiveSmallIntegerField("Ошибки подряд", default=0)
-    locked_until = models.DateTimeField("Пауза до", null=True, blank=True)
-
-    class Meta:
-        verbose_name = "Пауза входа"
-        verbose_name_plural = "Паузы входа"
-
-    def __str__(self) -> str:
-        return self.ip

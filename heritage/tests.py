@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import tempfile
 from datetime import date, timedelta
 from pathlib import Path
@@ -23,19 +22,19 @@ from heritage.models import (
     DocumentStatus,
     HeritageObject,
     LegalStatus,
-    LoginThrottle,
+    Notification,
     Obligation,
     ObligationStatus,
     StaffNotice,
+    Subscription,
     Summary,
     traffic_for,
 )
-from heritage.services.geocode import address_query, geocode_objects, precision_of
 from heritage.services.notices import sync_staff_notices
+from heritage.services.geocode import address_query, geocode_objects, precision_of
 from heritage.services.object_search import build_index, rank_queryset
 from heritage.services.order_text import (
     date_not_before_issue,
-    document_pdf,
     facts_from_order_text,
     keep_work_raw,
     pages_until_works,
@@ -45,16 +44,13 @@ from heritage.services.order_text import (
 from heritage.services.orders import (
     add_years,
     backfill_order_numbers,
-    clean_address,
-    corpus_source_path,
     import_manifest,
     normalize_work,
     number_from_title,
     parse_order_title,
-    type_from_name,
 )
-from okn_core.errors import LLMError
 from okn_core.io import mentions_revocation
+from okn_core.errors import LLMError
 
 
 class BaseViewTest(TestCase):
@@ -94,68 +90,11 @@ class HealthTests(TestCase):
 
 
 class AuthTests(BaseViewTest):
-    def test_shared_password_gates_the_site(self):
-        with override_settings(INSPECTOR_PASSWORD="secret"):
-            closed = self.client.get(reverse("dashboard"))
-            self.assertRedirects(closed, reverse("login"), fetch_redirect_response=False)
-            wrong = self.client.post(reverse("login"), {"login": "inspector", "password": "no"})
-            self.assertContains(wrong, "Неверный логин или пароль")
-            other = self.client.post(reverse("login"), {"login": "чужой", "password": "secret"})
-            self.assertContains(other, "Неверный логин или пароль")
-            ok = self.client.post(reverse("login"), {"login": "inspector", "password": "secret"})
-            self.assertRedirects(ok, reverse("dashboard"), fetch_redirect_response=False)
-            opened = self.client.get(reverse("dashboard"))
-            self.assertEqual(opened.status_code, 200)
-            self.client.post(reverse("logout"))
-            again = self.client.get(reverse("dashboard"))
-            self.assertRedirects(again, reverse("login"), fetch_redirect_response=False)
-
-    def test_login_pauses_after_five_failures_from_one_address(self):
-        with override_settings(INSPECTOR_PASSWORD="secret"):
-            for _ in range(4):
-                wrong = self.client.post(reverse("login"), {"login": "inspector", "password": "no"})
-                self.assertContains(wrong, "Неверный логин или пароль")
-            still_open = self.client.post(
-                reverse("login"), {"login": "inspector", "password": "secret"}
-            )
-            self.assertRedirects(still_open, reverse("dashboard"), fetch_redirect_response=False)
-            self.assertFalse(LoginThrottle.objects.exists())
-            self.client.post(reverse("logout"))
-
-            for _ in range(5):
-                paused = self.client.post(
-                    reverse("login"), {"login": "inspector", "password": "no"}
-                )
-            self.assertContains(paused, "Подождите 15 минут")
-            blocked = self.client.post(
-                reverse("login"), {"login": "inspector", "password": "secret"}
-            )
-            self.assertContains(blocked, "Подождите 15 минут")
-            self.assertNotIn("okn_inspector", self.client.session)
-            row = LoginThrottle.objects.get()
-            row.locked_until = timezone.now() - timedelta(seconds=1)
-            row.save(update_fields=["locked_until"])
-            opened = self.client.post(
-                reverse("login"), {"login": "inspector", "password": "secret"}
-            )
-            self.assertRedirects(opened, reverse("dashboard"), fetch_redirect_response=False)
-
-    def test_admin_login_uses_the_same_pause(self):
-        for _ in range(5):
-            self.client.post(reverse("admin:login"), {"username": "nobody", "password": "no"})
-        blocked = self.client.post(
-            reverse("admin:login"),
-            {"username": "nobody", "password": "secret"},
-        )
-        self.assertEqual(blocked.status_code, 429)
-        self.assertContains(blocked, "Подождите 15 минут", status_code=429)
-
-    def test_dashboard_opens_without_login(self):
+    def test_dashboard_requires_login(self):
         client = Client()
         response = client.get(reverse("dashboard"))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Обзор")
-        self.assertNotContains(response, "сотрудник")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/accounts/login/", response.url)
 
     def test_dashboard_authenticated(self):
         response = self.client.get(reverse("dashboard"))
@@ -194,9 +133,8 @@ class ObligationViewTests(BaseViewTest):
             {"region": "Новгородская область"},
         )
         self.assertEqual(response.status_code, 200)
-        names = [item.object.name for item in response.context["page"].object_list]
-        self.assertIn("Церковь Спаса", names)
-        self.assertNotIn("Дом", names)
+        self.assertContains(response, "Церковь Спаса")
+        self.assertNotContains(response, "Псковская область")
 
     def test_edit_action_preserves_status(self):
         original_requirement_type = self.obligation.requirement_type
@@ -337,69 +275,6 @@ class DocumentViewTests(BaseViewTest):
         )
         self.assertEqual(response.status_code, 302)
         mock_extract.assert_not_called()
-
-    @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-    @patch("heritage.services.order_text.ocr_until_works")
-    @patch("heritage.services.ingestion.get_llm_client")
-    def test_reread_deadlines_uses_local_ocr_not_cloud(self, mock_llm, mock_ocr):
-        from django.core.files import File
-        from reportlab.pdfgen import canvas
-
-        mock_ocr.return_value = (
-            "проектные работы 2026-2027 производственные работы 2028"
-        )
-        folder = Path(tempfile.mkdtemp())
-        path = folder / "scan.pdf"
-        sheet = canvas.Canvas(str(path))
-        sheet.drawString(40, 800, "scan")
-        sheet.save()
-        document = Document.objects.create(doc_id="scan-1", filename="scan.pdf")
-        with path.open("rb") as handle:
-            document.file.save("scan.pdf", File(handle), save=True)
-        obligation = Obligation.objects.create(
-            object=self.heritage_object,
-            document=document,
-            requirement_type="ремонт",
-            issued_date=date(2026, 1, 15),
-            status=ObligationStatus.IN_PROGRESS,
-        )
-        response = self.client.post(
-            reverse("document_detail", args=[document.pk]),
-            {"action": "reread_deadlines"},
-        )
-        self.assertRedirects(
-            response,
-            reverse("document_detail", args=[document.pk]) + "?reread=1",
-            fetch_redirect_response=False,
-        )
-        obligation.refresh_from_db()
-        self.assertEqual(obligation.project_works_raw, "2026-2027")
-        self.assertEqual(obligation.project_works_date, date(2027, 12, 31))
-        self.assertEqual(obligation.production_works_raw, "2028")
-        self.assertEqual(obligation.production_works_date, date(2028, 12, 31))
-        mock_ocr.assert_called_once()
-        mock_llm.assert_not_called()
-        page = self.client.get(response["Location"])
-        self.assertContains(page, "2026-2027")
-        self.assertContains(page, "31.12.2027")
-        self.assertContains(page, "2028")
-        self.assertNotContains(page, "Дочитать сроки")
-
-    @patch("heritage.services.order_text.ocr_until_works", return_value="")
-    def test_reread_deadlines_reports_unread_scan(self, mock_ocr):
-        self.obligation.project_works_raw = ""
-        self.obligation.production_works_raw = ""
-        self.obligation.save(update_fields=["project_works_raw", "production_works_raw"])
-        response = self.client.post(
-            reverse("document_detail", args=[self.document.pk]),
-            {"action": "reread_deadlines"},
-            follow=True,
-        )
-        self.assertContains(response, "в скане срок не прочитан")
-        self.assertContains(response, "Дочитать сроки")
-        mock_ocr.assert_not_called()
-        self.obligation.refresh_from_db()
-        self.assertEqual(self.obligation.project_works_raw, "")
 
     @patch("heritage.views.ingest_document")
     def test_reindex_does_not_extract(self, mock_ingest):
@@ -687,54 +562,6 @@ class DocumentViewTests(BaseViewTest):
 
                 mock_extract.assert_called_once()
 
-    @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-    @patch("heritage.services.ingestion.get_llm_client")
-    def test_extract_reads_the_text_layer_without_cloud(self, mock_llm):
-        from django.core.files import File
-        from reportlab.pdfbase import pdfmetrics
-        from reportlab.pdfbase.ttfonts import TTFont
-        from reportlab.pdfgen import canvas
-
-        from heritage.services.ingestion import extract_order_preview
-
-        folder = Path(tempfile.mkdtemp())
-        path = folder / "proba.pdf"
-        pdfmetrics.registerFont(
-            TTFont("DejaVu", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
-        )
-        sheet = canvas.Canvas(str(path))
-        sheet.setFont("DejaVu", 11)
-        lines = [
-            "Приказ от 01.06.2026 №9001",
-            "531510269760006 (регистрационный номер",
-            "объекта культурного наследия регионального значения (памятника) «Пробный дом»",
-            "2. Проектные работы по сохранению 2026-2027",
-            "3. Производственные работы по сохранению 2028",
-            "по адресу (местонахождение): Новгородская область, "
-            "Великий Новгород, Тестовая ул., д. 1",
-        ]
-        y = 800
-        for line in lines:
-            sheet.drawString(40, y, line)
-            y -= 18
-        sheet.save()
-        document = Document.objects.create(doc_id="proba-9001", filename="proba.pdf")
-        with path.open("rb") as handle:
-            document.file.save("proba.pdf", File(handle), save=True)
-        preview = extract_order_preview(document)
-        mock_llm.assert_not_called()
-        self.assertTrue(preview["found"])
-        self.assertEqual(preview["object_name"], "Пробный дом")
-        self.assertEqual(preview["order_number"], "9001")
-        self.assertEqual(preview["kind"], "памятник")
-        self.assertEqual(preview["category"], "региональное")
-        self.assertEqual(preview["project_works_raw"], "2026-2027")
-        self.assertEqual(preview["production_works_raw"], "2028")
-        response = self.client.get(reverse("document_detail", args=[document.pk]))
-        self.assertNotContains(response, "Не удалось прочитать документ")
-        self.assertContains(response, "Пробный дом")
-
-
 class ChatViewTests(BaseViewTest):
     @patch("heritage.views.answer_question")
     def test_chat_handles_llm_error(self, mock_answer):
@@ -832,9 +659,7 @@ class PriorityTests(BaseViewTest):
         response = self.client.get(reverse("object_list"), {"priority": "overdue"})
         self.assertContains(response, "Просроченный дом")
         self.assertNotContains(response, "Плановый дом")
-        response = self.client.get(
-            reverse("object_list"), {"category": "региональное", "kind": "памятник"}
-        )
+        response = self.client.get(reverse("object_list"), {"category": "региональное", "kind": "памятник"})
         self.assertContains(response, "Просроченный дом")
         self.assertNotContains(response, "Плановый дом")
         response = self.client.get(reverse("object_list"), {"sort": "name", "dir": "desc"})
@@ -863,46 +688,12 @@ class PriorityTests(BaseViewTest):
         names = [item.object.name for item in response.context["page"].object_list]
         self.assertNotIn("Закрываемый", names)
         response = self.client.get(reverse("obligation_list"), {"status": "completed"})
-        completed_names = [
-            item.object.name for item in response.context["page"].object_list
-        ]
-        self.assertIn("Закрываемый", completed_names)
-        response = self.client.post(
-            reverse("obligation_detail", args=[target.pk]), {"action": "reopen"}
-        )
+        self.assertIn("Закрываемый", [item.object.name for item in response.context["page"].object_list])
+        response = self.client.post(reverse("obligation_detail", args=[target.pk]), {"action": "reopen"})
         self.assertEqual(response.status_code, 302)
         target.refresh_from_db()
         self.assertEqual(target.status, ObligationStatus.IN_PROGRESS)
         self.assertIsNone(target.completed_at)
-
-    def test_complete_and_visit_work_without_login(self):
-        client = Client()
-        target = self.make_obligation("Без входа", self.today + timedelta(days=4))
-        response = client.post(
-            reverse("obligation_detail", args=[target.pk]),
-            {"action": "complete"},
-        )
-        self.assertEqual(response.status_code, 302)
-        target.refresh_from_db()
-        self.assertEqual(target.status, ObligationStatus.COMPLETED)
-        self.assertIsNone(target.completed_by)
-
-        target.status = ObligationStatus.IN_PROGRESS
-        target.completed_at = None
-        target.save(update_fields=["status", "completed_at"])
-        response = client.post(
-            reverse("obligation_detail", args=[target.pk]),
-            {
-                "action": "visit",
-                "visited_on": self.today.isoformat(),
-                "result": "done",
-                "comment": "",
-            },
-        )
-        self.assertEqual(response.status_code, 302)
-        target.refresh_from_db()
-        self.assertEqual(target.status, ObligationStatus.COMPLETED)
-        self.assertIsNone(target.completed_by)
 
     def test_dashboard_attention_includes_overdue(self):
         self.make_obligation("Просроченный", self.today - timedelta(days=1))
@@ -994,6 +785,65 @@ class MapCalendarTests(BaseViewTest):
         self.assertContains(response, "сегодня")
 
 
+class ReminderTests(BaseViewTest):
+    def test_manual_reminder_is_logged_without_token(self):
+        response = self.client.post(
+            reverse("obligation_detail", args=[self.obligation.pk]),
+            {"action": "remind"},
+        )
+        self.assertEqual(response.status_code, 302)
+        note = Notification.objects.get()
+        self.assertEqual(note.status, "logged")
+        self.assertEqual(note.payload["threshold"], "manual")
+
+    def test_due_reminder_is_sent_once(self):
+        today = timezone.localdate()
+        self.obligation.deadline = today + timedelta(days=100)
+        self.obligation.status = ObligationStatus.IN_PROGRESS
+        self.obligation.save(update_fields=["deadline", "status"])
+        target_object = HeritageObject.objects.create(
+            name="Порог 30",
+            region="Новгородская область",
+            object_type="церковь",
+        )
+        target = Obligation.objects.create(
+            object=target_object,
+            document=self.document,
+            requirement_type="ремонт",
+            deadline=today + timedelta(days=30),
+            status=ObligationStatus.IN_PROGRESS,
+        )
+        Subscription.objects.create(
+            user=self.user,
+            telegram_chat_id="100",
+            active=True,
+        )
+        with override_settings(TELEGRAM_BOT_TOKEN="test-token"):
+            with patch("heritage.services.notifications.deliver_telegram") as mocked:
+                call_command("send_reminders")
+                call_command("send_reminders")
+        self.assertEqual(mocked.call_count, 1)
+        self.assertEqual(Notification.objects.filter(payload__obligation_id=str(target.pk)).count(), 1)
+        self.assertEqual(Notification.objects.get(payload__obligation_id=str(target.pk)).status, "sent")
+
+    def test_subscription_page_saves_chat_id(self):
+        response = self.client.post(
+            reverse("subscription"),
+            {
+                "frequency": "weekly",
+                "channel": "telegram",
+                "telegram_chat_id": "4242",
+                "region": "Великий Новгород",
+                "object_type": "церковь",
+                "active": "on",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        sub = Subscription.objects.get(user=self.user)
+        self.assertEqual(sub.telegram_chat_id, "4242")
+        self.assertEqual(sub.filter_json["object_type"], "церковь")
+
+
 class SeedDemoTests(TestCase):
     def test_seed_is_idempotent(self):
         call_command("seed_demo")
@@ -1021,33 +871,6 @@ class OrderFieldTests(TestCase):
         self.assertEqual(parsed.issued_date, date(2026, 11, 2))
         self.assertIn("Никольская ул., д. 4", parsed.address)
 
-    def test_clean_address_drops_order_text_and_registry_tail(self):
-        glued = (
-            "НоПриказ от 16.10.2023 №233 Об утверждении охранного обязательства "
-            "расположенного по адресу (местонахождение): НоПриказ от 16.10.2023 №233 "
-            "расположенного по адресу (местонахождение): "
-            "Новгородская область, Старорусский район, ул. Кириллова, д. 6"
-        )
-        self.assertEqual(
-            clean_address(glued),
-            "Новгородская область, Старорусский район, ул. Кириллова, д. 6",
-        )
-        registry = (
-            "Новгородская область, г. Старая Русса ул. Возрождения, 34 "
-            "в единый государственный реестр объектов культурного наследия "
-            "об утверждении границ его территории и предмета охраны"
-        )
-        self.assertEqual(
-            clean_address(registry),
-            "Новгородская область, г. Старая Русса ул. Возрождения, 34",
-        )
-        self.assertEqual(clean_address("Н"), "")
-        self.assertEqual(clean_address("Новго"), "")
-        self.assertEqual(
-            clean_address("Новгородская область, Валдайский район"),
-            "Новгородская область, Валдайский район",
-        )
-
     def test_kind_and_leap_day(self):
         parsed = parse_order_title(
             "Приказ от 16.10.2026 №885 объекта культурного наследия "
@@ -1059,12 +882,6 @@ class OrderFieldTests(TestCase):
         self.assertEqual(number_from_title("без номера"), "")
         self.assertEqual(parsed.kind, "ансамбль")
         self.assertEqual(parsed.category, "федеральное")
-        typo = parse_order_title(
-            "регионального значения (ансамоля) «Парк»"
-        )
-        self.assertEqual(typo.kind, "ансамбль")
-        self.assertEqual(type_from_name("Церковь Ильи"), "церковь")
-        self.assertEqual(type_from_name("Приказ"), "")
         self.assertEqual(add_years(date(2024, 2, 29)), date(2029, 2, 28))
 
     def test_text_layer_keeps_years_without_inventing_a_day(self):
@@ -1133,14 +950,6 @@ class OrderFieldTests(TestCase):
         self.assertEqual(raw, "не требуется")
         self.assertIsNone(parsed)
 
-    def test_ocr_gap_still_reads_no_need(self):
-        raw, parsed = work_period(
-            "по сохранению объекта отсутствует от 14.01.2026 "
-            "культурного наследия необходимость"
-        )
-        self.assertEqual(raw, NO_NEED_TEXT)
-        self.assertIsNone(parsed)
-
     def test_letter_date_is_not_a_work_deadline(self):
         raw, parsed = work_period("по сохранению объекта 12.12.2025")
         self.assertEqual(raw, "")
@@ -1178,18 +987,13 @@ class OrderImportTests(TestCase):
             path.write_text(
                 "source,year,number,date,title,archaeology,url,local_path,bytes,sha256\n"
                 "site,2019,50,01.05.2019,"
-                "\"Приказ от 01.05.2019 №50 объекта культурного наследия "
-                "регионального значения «Старый дом»\","
+                "\"Приказ от 01.05.2019 №50 объекта культурного наследия регионального значения «Старый дом»\","
                 "no,https://example.test/50.pdf,corpus/50.pdf,10,aaa\n"
                 "site,2021,100,10.01.2023,"
-                "\"Приказ от 10.01.2023 №100 объекта культурного наследия "
-                "регионального значения (памятника) «Дом тест», расположенного "
-                "по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
+                "\"Приказ от 10.01.2023 №100 объекта культурного наследия регионального значения (памятника) «Дом тест», расположенного по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
                 "no,https://example.test/100.pdf,corpus/100.pdf,10,bbb\n"
                 "site,2026,200,01.02.2026,"
-                "\"Приказ от 01.02.2026 №200 объекта культурного наследия "
-                "регионального значения (памятника) «Дом тест», расположенного "
-                "по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
+                "\"Приказ от 01.02.2026 №200 объекта культурного наследия регионального значения (памятника) «Дом тест», расположенного по адресу: Новгородская область, город, ул. Тестовая, д. 1\","
                 "no,https://example.test/200.pdf,corpus/200.pdf,10,ccc\n",
                 encoding="utf-8",
             )
@@ -1216,8 +1020,7 @@ class OrderImportTests(TestCase):
             path.write_text(
                 "source,year,number,date,title,archaeology,url,local_path,bytes,sha256\n"
                 "site,2016,15,18.03.2016,"
-                "\"Приказ от 18.03.2016 №15 объекта культурного наследия "
-                "регионального значения «Старый дом»\","
+                "\"Приказ от 18.03.2016 №15 объекта культурного наследия регионального значения «Старый дом»\","
                 "no,https://example.test/15.pdf,corpus/15.pdf,10,eee\n"
                 "flash,,,,"
                 "Охранное обязательство_ВАЖНЯ,no,,corpus/missing-vazhnya.pdf,10,fff\n"
@@ -1262,49 +1065,6 @@ class OrderImportTests(TestCase):
         self.assertEqual(backfill_order_numbers(), 1)
         obligation.refresh_from_db()
         self.assertEqual(obligation.order_number, "999")
-
-
-class CorpusFileTests(TestCase):
-    def test_scan_opens_from_materials_and_rejects_other_paths(self):
-        self.assertEqual(
-            corpus_source_path(
-                "/srv/okn/materials/corpus/prikazy/2026/a.pdf"
-            ),
-            "corpus/prikazy/2026/a.pdf",
-        )
-        with tempfile.TemporaryDirectory() as folder:
-            base = Path(folder)
-            root = base / "materials"
-            target = root / "corpus" / "prikazy" / "2026"
-            target.mkdir(parents=True)
-            pdf = target / "a.pdf"
-            pdf.write_bytes(b"%PDF-1.4\n")
-            outside = base / "secret.pdf"
-            outside.write_bytes(b"%PDF-secret")
-            document = Document.objects.create(
-                doc_id="pdf-test",
-                filename="a.pdf",
-                source_path="/srv/okn/materials/corpus/prikazy/2026/a.pdf",
-            )
-            with patch.dict(os.environ, {"OKN_MATERIALS": str(root)}):
-                self.assertEqual(document_pdf(document), pdf)
-                opened = self.client.get(reverse("document_file", args=[document.pk]))
-                self.assertEqual(opened.status_code, 200)
-                self.assertEqual(opened["Content-Type"], "application/pdf")
-                self.assertTrue(b"".join(opened.streaming_content).startswith(b"%PDF"))
-                document.source_path = "corpus/prikazy/2026/a.pdf"
-                document.save(update_fields=["source_path"])
-                self.assertEqual(document_pdf(document), pdf)
-                document.source_path = str(outside)
-                document.save(update_fields=["source_path"])
-                hidden = self.client.get(reverse("document_file", args=[document.pk]))
-                self.assertEqual(hidden.status_code, 404)
-            with override_settings(INSPECTOR_PASSWORD="secret"):
-                document.source_path = "corpus/prikazy/2026/a.pdf"
-                document.save(update_fields=["source_path"])
-                with patch.dict(os.environ, {"OKN_MATERIALS": str(root)}):
-                    closed = self.client.get(reverse("document_file", args=[document.pk]))
-                self.assertEqual(closed.status_code, 302)
 
 
 class OrderSaveTests(BaseViewTest):
@@ -1393,12 +1153,7 @@ class OrderSaveTests(BaseViewTest):
 
     def test_save_preserves_condition(self):
         document = Document.objects.create(doc_id="condition-upload", filename="condition.pdf")
-        response = self._post(
-            document,
-            "save",
-            condition_level="satisfactory",
-            condition_details="Требуется ремонт кровли",
-        )
+        response = self._post(document, "save", condition_level="satisfactory", condition_details="Требуется ремонт кровли")
         self.assertEqual(response.status_code, 302)
         obligation = document.obligations.get()
         self.assertEqual(obligation.condition_level, "satisfactory")
@@ -1514,9 +1269,7 @@ class CustomerRuleTests(BaseViewTest):
         )
         names = [
             item.object.name
-            for item in self.client.get(
-                reverse("obligation_list"), {"status": "in_progress"}
-            ).context["page"].object_list
+            for item in self.client.get(reverse("obligation_list"), {"status": "in_progress"}).context["page"].object_list
         ]
         self.assertNotIn("Церковь Спаса", names)
 
@@ -1737,127 +1490,6 @@ class RegistryRegressionTests(BaseViewTest):
         response = self.client.get(reverse("map"))
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Неподтверждённый объект")
-
-    def test_obligation_header_sorts_by_name(self):
-        late = HeritageObject.objects.create(name="Якорь", region="Новгородская область")
-        early = HeritageObject.objects.create(name="Арка", region="Новгородская область")
-        Obligation.objects.create(
-            object=late,
-            document=self.document,
-            status=ObligationStatus.IN_PROGRESS,
-            legal_status=LegalStatus.ACTIVE,
-        )
-        Obligation.objects.create(
-            object=early,
-            document=self.document,
-            status=ObligationStatus.IN_PROGRESS,
-            legal_status=LegalStatus.ACTIVE,
-        )
-        response = self.client.get(
-            reverse("obligation_list"),
-            {"sort": "object", "dir": "asc"},
-        )
-        names = [item.object.name for item in response.context["page"].object_list]
-        self.assertLess(names.index("Арка"), names.index("Якорь"))
-        self.assertContains(response, "sort=object")
-        self.assertContains(response, "Название ↑")
-
-    def test_obligation_header_sorts_order_number_as_integer(self):
-        late = HeritageObject.objects.create(name="Сотня", region="Новгородская область")
-        early = HeritageObject.objects.create(name="Девяносто", region="Новгородская область")
-        early.registration_number = "532111322020145"
-        early.save(update_fields=["registration_number"])
-        Obligation.objects.create(
-            object=late,
-            document=self.document,
-            order_number="100",
-            status=ObligationStatus.IN_PROGRESS,
-            legal_status=LegalStatus.ACTIVE,
-        )
-        Obligation.objects.create(
-            object=early,
-            document=self.document,
-            order_number="99",
-            status=ObligationStatus.IN_PROGRESS,
-            legal_status=LegalStatus.ACTIVE,
-        )
-        response = self.client.get(
-            reverse("obligation_list"),
-            {"sort": "order", "dir": "asc"},
-        )
-        numbers = [item.order_number for item in response.context["page"].object_list]
-        self.assertLess(numbers.index("99"), numbers.index("100"))
-        self.assertContains(response, "Приказ ↑")
-        self.assertContains(response, "рег. номер: 532111322020145")
-
-    def test_execution_status_column_sorts_overdue_first(self):
-        today = timezone.localdate()
-        overdue = HeritageObject.objects.create(name="Истёк", region="Новгородская область")
-        running = HeritageObject.objects.create(name="Идёт", region="Новгородская область")
-        Obligation.objects.create(
-            object=overdue,
-            document=self.document,
-            deadline=today - timedelta(days=2),
-            status=ObligationStatus.IN_PROGRESS,
-            legal_status=LegalStatus.ACTIVE,
-        )
-        Obligation.objects.create(
-            object=running,
-            document=self.document,
-            deadline=today + timedelta(days=40),
-            status=ObligationStatus.IN_PROGRESS,
-            legal_status=LegalStatus.ACTIVE,
-        )
-        self.obligation.status = ObligationStatus.COMPLETED
-        self.obligation.legal_status = LegalStatus.ACTIVE
-        self.obligation.save(update_fields=["status", "legal_status"])
-        response = self.client.get(
-            reverse("obligation_list"),
-            {"sort": "status", "dir": "asc"},
-        )
-        names = [item.object.name for item in response.context["page"].object_list]
-        self.assertLess(names.index("Истёк"), names.index("Идёт"))
-        self.assertLess(names.index("Идёт"), names.index("Церковь Спаса"))
-
-    def test_region_filter_reads_district_from_address(self):
-        self.heritage_object.address = (
-            "Новгородская область, Боровичекий район, д. Шегрино"
-        )
-        self.heritage_object.save(update_fields=["address"])
-        other = HeritageObject.objects.create(
-            name="Дом в Пскове",
-            region="Псковская область",
-        )
-        Obligation.objects.create(
-            object=other,
-            document=self.document,
-            status=ObligationStatus.IN_PROGRESS,
-            legal_status=LegalStatus.ACTIVE,
-        )
-        response = self.client.get(
-            reverse("obligation_list"),
-            {"region": "Боровичский район"},
-        )
-        self.assertContains(response, "Церковь Спаса")
-        self.assertNotContains(response, "Дом в Пскове")
-        self.assertContains(response, "Боровичский район")
-
-    def test_notice_list_paginates(self):
-        for index in range(51):
-            obj = HeritageObject.objects.create(
-                name=f"Дом {index:02d}",
-                region="Новгородская область",
-            )
-            Obligation.objects.create(
-                object=obj,
-                document=self.document,
-                deadline=self.today if hasattr(self, "today") else timezone.localdate(),
-                status=ObligationStatus.IN_PROGRESS,
-                legal_status=LegalStatus.ACTIVE,
-            )
-        response = self.client.get(reverse("notice_list"))
-        self.assertEqual(response.context["page"].paginator.num_pages, 2)
-        self.assertContains(response, "из 2")
 
     def test_execution_status_is_computed(self):
         self.obligation.deadline = timezone.localdate() - timedelta(days=1)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -15,62 +14,24 @@ from django.utils import timezone
 from heritage.demo_catalog import AUTHORITY
 from heritage.models import (
     NO_NEED_TEXT,
-    ConditionLevel,
     Document,
     DocumentStatus,
     HeritageObject,
     LegalStatus,
     Obligation,
     ObligationStatus,
+    ConditionLevel,
     is_no_need,
 )
 
-
-def materials_root() -> Path:
-    """Каталог с PDF: OKN_MATERIALS или materials рядом с репозиторием."""
-    configured = os.getenv("OKN_MATERIALS")
-    if configured:
-        return Path(configured).expanduser()
-    return Path(__file__).resolve().parents[3] / "materials"
-
-
-MATERIALS = materials_root()
+MATERIALS = Path("/home/ubuntuuser/Desktop/OKN/materials")
 DEFAULT_MANIFEST = MATERIALS / "corpus" / "manifest.csv"
-
-
-def corpus_source_path(local_path: str) -> str:
-    """Путь из манифеста без каталога конкретной машины."""
-    raw = (local_path or "").strip().replace("\\", "/")
-    if not raw:
-        return ""
-    marker = "corpus/"
-    index = raw.find(marker)
-    if index >= 0:
-        return raw[index:][:1000]
-    path = Path(raw)
-    if path.is_absolute():
-        try:
-            return path.relative_to(materials_root()).as_posix()[:1000]
-        except ValueError:
-            return raw[:1000]
-    return raw[:1000]
 ORDER_YEARS = 5
 
 _SPACE_RE = re.compile(r"\s+")
 _NAME_RE = re.compile(r"«([^»]+)»")
-_ADDRESS_MARK_RE = re.compile(
-    r"по адресу(?:\s*\([^)]*\))?\s*:\s*",
-    re.IGNORECASE,
-)
-_ADDRESS_CUT_RE = re.compile(
-    r"(?:Приказ\s+от|входящ\w*|включ\w*\s+в|"
-    r"в\s+единый\s+государственн\w*|единый\s+государственн\w*|"
-    r"об\s+утверждении\s+границ)",
-    re.IGNORECASE,
-)
-_ADDRESS_STUB_RE = re.compile(
-    r"^(?:н|но|нов|новг|новго|новгор|новгород(?:ск\w*)?|"
-    r"новгородская(?:\s+облас\w*)?)$",
+_ADDRESS_RE = re.compile(
+    r"по адресу(?:\s*\([^)]*\))?\s*:\s*(.+)$",
     re.IGNORECASE,
 )
 _CATEGORY_RE = re.compile(
@@ -81,68 +42,6 @@ _KIND_RE = re.compile(r"значения\s*\(([^)]+)\)", re.IGNORECASE)
 _ORDER_DATE_RE = re.compile(r"Приказ\s+от\s+(\d{2}\.\d{2}\.\d{4})", re.IGNORECASE)
 _ORDER_NUMBER_RE = re.compile(r"№\s*(\d+)")
 _DATE_FORMATS = ("%Y-%m-%d", "%d.%m.%Y", "%d/%m/%Y")
-_KIND_WORDS = {
-    "памятника": "памятник",
-    "памятник": "памятник",
-    "ансамбля": "ансамбль",
-    "ансамбль": "ансамбль",
-    "ансамоля": "ансамбль",
-    "достопримечательного места": "достопримечательное место",
-    "достопримечательное место": "достопримечательное место",
-}
-_LEVEL_LABELS = {
-    "федеральное": "федеральный",
-    "региональное": "региональный",
-    "местное": "местный",
-}
-_TYPE_WORDS = {
-    "амбар": "амбар",
-    "ансамбль": "ансамбль",
-    "башня": "башня",
-    "гимназия": "гимназия",
-    "гостиница": "гостиница",
-    "дача": "дача",
-    "двор": "двор",
-    "дом": "дом",
-    "здание": "здание",
-    "здания": "здание",
-    "казарма": "казарма",
-    "колокольня": "колокольня",
-    "комплекс": "комплекс",
-    "конюшня": "конюшня",
-    "корпус": "корпус",
-    "кухня-столовая": "кухня-столовая",
-    "лавка": "лавка",
-    "лавки": "лавка",
-    "ледник": "ледник",
-    "магазин": "магазин",
-    "манеж": "манеж",
-    "могила": "могила",
-    "монастырь": "монастырь",
-    "монумент": "монумент",
-    "ограда": "ограда",
-    "павильон": "павильон",
-    "памятник": "памятник",
-    "парк": "парк",
-    "погреб": "погреб",
-    "подворье": "подворье",
-    "постройка": "постройка",
-    "руины": "руины",
-    "сад": "сад",
-    "сарай": "сарай",
-    "склад": "склад",
-    "собор": "собор",
-    "столовая": "столовая",
-    "танк": "танк",
-    "усадьба": "усадьба",
-    "флигель": "флигель",
-    "хоз.постройка": "постройка",
-    "хозпостройка": "постройка",
-    "часовня": "часовня",
-    "церковь": "церковь",
-    "школа": "школа",
-    "электростанция": "электростанция",
-}
 
 
 @dataclass
@@ -171,10 +70,7 @@ class OrderMatch:
             )
         if self.mode == "update" and self.obligation is not None:
             number = self.obligation.order_number or "без номера"
-            return (
-                f"Найден приказ №{number} с тем же регистрационным номером. "
-                "«Сохранить» обновит эту карточку."
-            )
+            return f"Найден приказ №{number} с тем же регистрационным номером. «Сохранить» обновит эту карточку."
         if self.mode == "branch" and self.heritage_object is not None:
             numbers = ", ".join(
                 item.order_number or "без номера" for item in (self.previous or [])
@@ -185,14 +81,8 @@ class OrderMatch:
                 "«Сохранить как новый» добавит приказ и отметит предыдущий неактуальным."
             )
         if self.heritage_object is None:
-            return (
-                "Объекта с таким регистрационным номером нет. "
-                "«Сохранить» создаст новую карточку."
-            )
-        return (
-            "«Сохранить» запишет приказ "
-            "на найденный объект."
-        )
+            return "Объекта с таким регистрационным номером нет. «Сохранить» создаст новую карточку."
+        return "«Сохранить» запишет приказ на найденный объект."
 
 
 class OrderConflict(Exception):
@@ -292,61 +182,10 @@ def normalize_work(
     return text, parsed
 
 
-def canonical_kind(raw: str) -> str:
-    """В карточке сайта только три вида. «Ансамоля» — опечатка «ансамбль»."""
-    text = (raw or "").strip().casefold().replace("ё", "е")
-    return _KIND_WORDS.get(text, "")
-
-
-def level_label(category: str) -> str:
-    return _LEVEL_LABELS.get((category or "").strip(), category or "")
-
-
-def type_from_name(name: str) -> str:
-    """Первое слово названия, если это тип из корпуса. «Приказ» типом не является."""
-    parts = (name or "").replace("ё", "е").split()
-    if not parts:
-        return ""
-    word = parts[0].casefold().strip(".,;:«»()")
-    if word in {"хоз", "хоз."} and len(parts) > 1 and parts[1].casefold().startswith("построй"):
-        return "постройка"
-    return _TYPE_WORDS.get(word, "")
-
-
-def clean_address(raw: str) -> str:
-    """Оставить место, улицу и дом. Текст приказа и хвост реестра убрать."""
-
-    text = _SPACE_RE.sub(" ", (raw or "").strip())
-    marks = list(_ADDRESS_MARK_RE.finditer(text))
-    if marks:
-        text = text[marks[-1].end() :]
-    cut = _ADDRESS_CUT_RE.search(text)
-    if cut:
-        text = text[: cut.start()]
-    text = text.strip(" ,.;")
-    if not text or _ADDRESS_STUB_RE.match(text):
-        return ""
-    return text[:1000]
-
-
-def clean_stored_addresses() -> int:
-    """Перезаписать адреса, в которых остался заголовок приказа или хвост реестра."""
-
-    updated = 0
-    pending = HeritageObject.objects.exclude(address="").iterator()
-    for item in pending:
-        cleaned = clean_address(item.address)
-        if cleaned == item.address:
-            continue
-        item.address = cleaned
-        item.save(update_fields=["address", "updated_at"])
-        updated += 1
-    return updated
-
-
 def parse_order_title(title: str) -> ParsedTitle:
     text = _SPACE_RE.sub(" ", (title or "").strip())
     name_match = _NAME_RE.search(text)
+    address_match = _ADDRESS_RE.search(text)
     category_match = _CATEGORY_RE.search(text)
     kind_match = _KIND_RE.search(text)
     date_match = _ORDER_DATE_RE.search(text)
@@ -361,11 +200,18 @@ def parse_order_title(title: str) -> ParsedTitle:
         category, level = "", ""
     kind = ""
     if kind_match:
-        kind = canonical_kind(kind_match.group(1))
+        raw_kind = kind_match.group(1).strip().casefold().replace("ё", "е")
+        kind = {
+            "памятника": "памятник",
+            "памятник": "памятник",
+            "ансамбля": "ансамбль",
+            "ансамбль": "ансамбль",
+            "достопримечательного места": "достопримечательное место",
+        }.get(raw_kind, raw_kind)
     name = name_match.group(1).strip() if name_match else ""
     if not name:
         name = text[:500]
-    address = clean_address(text) if _ADDRESS_MARK_RE.search(text) else ""
+    address = address_match.group(1).strip(" .") if address_match else ""
     return ParsedTitle(
         name=name[:500],
         address=address[:1000],
@@ -450,11 +296,7 @@ def sync_deadline_from_works(
         obligation.deadline = None
 
 
-def match_order(
-    registration_number: str,
-    order_number: str,
-    issued_date: date | None = None,
-) -> OrderMatch:
+def match_order(registration_number: str, order_number: str, issued_date: date | None = None,) -> OrderMatch:
     reg = (registration_number or "").strip()
     number = (order_number or "").strip()
     if not reg:
@@ -499,9 +341,7 @@ def _fill_object(heritage_object: HeritageObject, data: dict) -> HeritageObject:
         heritage_object.name = name[:500]
     heritage_object.address = (data.get("address") or "").strip()[:1000]
     heritage_object.category = (data.get("category") or "").strip()[:50]
-    heritage_object.kind = canonical_kind(data.get("kind") or heritage_object.kind or "")
-    if name and not (heritage_object.object_type or "").strip():
-        heritage_object.object_type = type_from_name(name)
+    heritage_object.kind = (data.get("kind") or heritage_object.kind or "").strip()[:100]
     region = (data.get("region") or "").strip()
     if region:
         heritage_object.region = region[:200]
@@ -780,7 +620,7 @@ def _import_flash_row(row: dict[str, str], stats: dict[str, int]) -> None:
         return
     identity = _flash_identity(title, local_path)
     doc_id = f"flash-{digest[:16]}" if digest else f"flash-{Path(local_path).stem}"
-    source_path = corpus_source_path(local_path)
+    source_path = str(Path(local_path) if Path(local_path).is_absolute() else MATERIALS / local_path)
     filename = Path(local_path).name if local_path else f"{doc_id}.pdf"
     with transaction.atomic():
         document, _ = Document.objects.update_or_create(
@@ -882,7 +722,7 @@ def import_manifest(
             number = (row.get("number") or "").strip() or number_from_title(title)
             doc_id = f"igokn-{digest[:16]}" if digest else f"igokn-{issued:%Y}-{number}"
             local_path = (row.get("local_path") or "").strip()
-            source_path = corpus_source_path(local_path)
+            source_path = str(Path(local_path) if Path(local_path).is_absolute() else MATERIALS / local_path)
             filename = Path(local_path).name if local_path else f"{doc_id}.pdf"
             with transaction.atomic():
                 document, _ = Document.objects.update_or_create(
@@ -908,9 +748,7 @@ def import_manifest(
                 if heritage_object is None and existing is not None:
                     heritage_object = existing.object
                 if heritage_object is None:
-                    heritage_object = (
-                        HeritageObject.objects.filter(external_id=doc_id[:100]).first()
-                    )
+                    heritage_object = HeritageObject.objects.filter(external_id=doc_id[:100]).first()
                 if heritage_object is None:
                     heritage_object = HeritageObject.objects.create(
                         external_id=doc_id[:100],
@@ -924,8 +762,6 @@ def import_manifest(
                 heritage_object.address = parsed.address
                 heritage_object.category = parsed.category
                 heritage_object.kind = parsed.kind
-                if not (heritage_object.object_type or "").strip():
-                    heritage_object.object_type = type_from_name(heritage_object.name)
                 heritage_object.region = heritage_object.region or "Новгородская область"
                 if not heritage_object.external_id:
                     heritage_object.external_id = doc_id[:100]

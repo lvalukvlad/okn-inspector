@@ -55,11 +55,6 @@ class IngestResult:
 
 
 def _document_path(document: Document) -> Path:
-    from heritage.services.order_text import document_pdf
-
-    found = document_pdf(document)
-    if found is not None:
-        return found
     if document.file:
         return Path(document.file.path)
     if document.source_path:
@@ -140,44 +135,19 @@ def ingest_document(
         extraction=extraction,
     )
 
-def extract_order_preview(document: Document, *, ocr: bool = False) -> dict:
-    """Прочитать реквизиты и сроки из текста приказа, без облачной модели."""
-
-    from heritage.services.order_text import facts_from_order_text, text_layer
-    from heritage.services.orders import number_from_title, parse_order_title
+def extract_order_preview(document: Document) -> dict:
+    """Извлечь данные без создания объектов и обязательств."""
 
     path = _document_path(document)
-    text = text_layer(path, ocr=ocr)
-    parsed = parse_order_title(text) if text else None
-    facts = facts_from_order_text(text) if text else {}
-    quoted = "«" in (text or "")
-    name = parsed.name if parsed and quoted else ""
-    if name.casefold().startswith("приказ"):
-        name = ""
-    issued = parsed.issued_date if parsed else None
-    project_date = facts.get("project_works_date") if facts else None
-    production_date = facts.get("production_works_date") if facts else None
-    preview = {
-        "registration_number": (facts.get("registration_number") or "") if facts else "",
-        "order_number": number_from_title(text) if text else "",
-        "object_name": name,
-        "address": parsed.address if parsed else "",
-        "category": parsed.category if parsed else "",
-        "kind": parsed.kind if parsed else "",
-        "issued_date": issued.isoformat() if issued else "",
-        "project_works_raw": (facts.get("project_works_raw") or "") if facts else "",
-        "project_works_date": project_date.isoformat() if project_date else "",
-        "production_works_raw": (facts.get("production_works_raw") or "") if facts else "",
-        "production_works_date": production_date.isoformat() if production_date else "",
-    }
-    found = any(preview.values())
-    metadata = dict(document.metadata or {})
-    metadata["extraction_preview"] = preview
-    metadata.pop("extracted_obligations", None)
-    document.metadata = metadata
-    document.save(update_fields=["metadata", "updated_at"])
-    preview["found"] = found
-    return preview
+    text = read_document(path)
+
+    result = ExtractionService(get_llm_client()).extract(
+        text,
+        document_id=document.doc_id,
+        cache=False,
+    )
+
+    return _save_extraction_preview(document, result)
 
 
 @transaction.atomic

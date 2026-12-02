@@ -7,6 +7,7 @@
 <div class="page-head">
     <div>
         <h1>{{ month_title }}</h1>
+        <p>Цвет ячейки — срочность: зелёный больше 30 дней, жёлтый до 30, красный до 7 или просрочка. Срок считается по правилам инспектора.</p>
     </div>
     <div class="head-actions">
         <a class="button" href="{% url 'calendar' %}?month={{ prev_month }}">Назад</a>

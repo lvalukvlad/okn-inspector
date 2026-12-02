@@ -227,8 +227,7 @@ def geocode_objects(*, fetcher=fetch_nominatim, pause: float = 1.1, clock=time.s
         stats["seen"] += 1
         stored = dict(item.metadata or {})
         previous = stored.get("geocode") or {}
-        precise = previous.get("precision") in {"house", "street"}
-        if precise and item.lat is not None and item.lon is not None:
+        if previous.get("precision") in {"house", "street"} and item.lat is not None and item.lon is not None:
             stats["skipped"] += 1
             continue
         query = address_query(item.address)

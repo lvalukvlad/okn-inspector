@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
-import os
 import re
 import shutil
 import sys
@@ -32,9 +31,7 @@ SECTION = (
     "prikazy_ob_utverzhdenii_okhrannogo_obyazatelstva_{year}"
 )
 USER_AGENT = "OKN-inspector-corpus/1.0 (educational crawl of public orders)"
-MATERIALS = Path(
-    os.getenv("OKN_MATERIALS") or Path(__file__).resolve().parents[2] / "materials"
-)
+MATERIALS = Path("/home/ubuntuuser/Desktop/OKN/materials")
 CORPUS = MATERIALS / "corpus"
 MANIFEST = CORPUS / "manifest.csv"
 COLUMNS = (

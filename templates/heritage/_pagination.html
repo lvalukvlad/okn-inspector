@@ -1,36 +1,11 @@
-{% load pages %}
 {% if page.has_other_pages %}
 <div class="pagination">
     {% if page.has_previous %}
-    <a href="{% querystring page=page.previous_page_number %}" aria-label="Назад">←</a>
-    {% else %}
-    <span class="is-off" aria-hidden="true">←</span>
+    <a href="{% querystring page=page.previous_page_number %}">← Назад</a>
     {% endif %}
-    {% page_window page as numbers %}
-    {% for number in numbers %}
-        {% if number == page.number %}
-        <span class="is-on" aria-current="page">{{ number }}</span>
-        {% else %}
-        <a href="{% querystring page=number %}">{{ number }}</a>
-        {% endif %}
-    {% endfor %}
+    <span>{{ page.number }} / {{ page.paginator.num_pages }}</span>
     {% if page.has_next %}
-    <a href="{% querystring page=page.next_page_number %}" aria-label="Вперёд">→</a>
-    {% else %}
-    <span class="is-off" aria-hidden="true">→</span>
+    <a href="{% querystring page=page.next_page_number %}">Вперёд →</a>
     {% endif %}
-    <form method="get">
-        {% for key, values in request.GET.lists %}
-            {% if key != "page" %}
-                {% for value in values %}
-                <input type="hidden" name="{{ key }}" value="{{ value }}">
-                {% endfor %}
-            {% endif %}
-        {% endfor %}
-        <label>
-            <input type="number" name="page" min="1" max="{{ page.paginator.num_pages }}" value="{{ page.number }}" inputmode="numeric" aria-label="Номер страницы" required>
-            <span>из {{ page.paginator.num_pages }}</span>
-        </label>
-    </form>
 </div>
 {% endif %}

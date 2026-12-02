@@ -9,7 +9,7 @@
         <span class="eyebrow">Объект культурного наследия</span>
         <h1>{{ object.name }}</h1>
         <p class="muted">{{ object.address|default:"адрес не указан" }}</p>
-        <p class="muted">{% if object.registration_number %}рег. номер: {{ object.registration_number }}{% else %}Регистрационный номер не указан{% endif %}{% if object.category %} · {{ object.category }}{% endif %}</p>
+        <p class="muted">{% if object.registration_number %}Рег. номер {{ object.registration_number }}{% else %}Регистрационный номер не указан{% endif %}{% if object.category %} · {{ object.category }}{% endif %}</p>
     </div>
     <div class="head-actions">
         <span class="badge outline">{{ object.region|default:"регион не указан" }}</span>
@@ -49,8 +49,8 @@
     </div>
     {% if obligations %}
     <div class="table-wrap">
-        <table class="js-col-sort">
-            <thead><tr><th>Приказ</th><th>Проектные</th><th>Производственные</th><th>Ближайший срок</th><th>Приоритет</th><th data-sort="off"></th></tr></thead>
+        <table>
+            <thead><tr><th>Приказ</th><th>Проектные</th><th>Производственные</th><th>Ближайший срок</th><th>Приоритет</th><th></th></tr></thead>
             <tbody>
             {% for item in obligations %}
             <tr>
@@ -88,8 +88,8 @@
     </div>
     {% if history %}
     <div class="table-wrap">
-        <table class="js-col-sort">
-            <thead><tr><th>Приказ</th><th>Статус</th><th>Дата и основание</th><th data-sort="off"></th></tr></thead>
+        <table>
+            <thead><tr><th>Приказ</th><th>Статус</th><th>Дата и основание</th><th></th></tr></thead>
             <tbody>
             {% for item in history %}
             <tr>

@@ -8,7 +8,10 @@ from .models import (
     ConditionLevel,
     Document,
     HeritageObject,
+    NotificationChannel,
     Obligation,
+    Subscription,
+    SubscriptionFrequency,
 )
 
 
@@ -107,8 +110,8 @@ class ObligationEditForm(forms.ModelForm):
         return self.cleaned_data.get("condition_level") or ConditionLevel.UNKNOWN
 
     def clean(self):
-        from .services.order_text import date_not_before_issue
         from .services.orders import normalize_work
+        from .services.order_text import date_not_before_issue
 
         cleaned = super().clean()
         issued = cleaned.get("issued_date")
@@ -194,7 +197,17 @@ class ObligationFilterForm(forms.Form):
         label="Срок до",
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
-    sort = forms.CharField(required=False, label="Сортировка")
+    sort = forms.ChoiceField(
+        required=False,
+        label="Сортировка",
+        choices=[
+            ("priority", "По приоритету"),
+            ("deadline", "По сроку"),
+            ("issued", "По дате приказа"),
+            ("object", "По объекту"),
+        ],
+        initial="priority",
+    )
     legal = forms.ChoiceField(
         label="Актуальность",
         required=False,
@@ -370,8 +383,6 @@ class MapFilterForm(forms.Form):
             ("overdue", "Просрочено"),
             ("critical", "До 20 дней"),
             ("warning", "21–30 дней"),
-            ("planned", "Больше 30 дней"),
-            ("none", "Без срока"),
         ],
     )
 
@@ -406,3 +417,35 @@ class VoidOrderForm(forms.Form):
             raise forms.ValidationError("Укажите основание утраты силы.")
         return reason
 
+
+class SubscriptionForm(forms.ModelForm):
+    region = forms.CharField(required=False, label="Регион")
+    object_type = forms.CharField(required=False, label="Тип объекта")
+
+    class Meta:
+        model = Subscription
+        fields = ["frequency", "channel", "telegram_chat_id", "active"]
+        labels = {
+            "frequency": "Периодичность сводки",
+            "channel": "Канал",
+            "telegram_chat_id": "Telegram chat id",
+            "active": "Подписка активна",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["frequency"].choices = SubscriptionFrequency.choices
+        self.fields["channel"].choices = NotificationChannel.choices
+        filters = (self.instance.filter_json or {}) if self.instance.pk else {}
+        self.fields["region"].initial = filters.get("region", "")
+        self.fields["object_type"].initial = filters.get("object_type", "")
+
+    def save(self, commit=True):
+        subscription = super().save(commit=False)
+        subscription.filter_json = {
+            "region": self.cleaned_data.get("region", "").strip(),
+            "object_type": self.cleaned_data.get("object_type", "").strip(),
+        }
+        if commit:
+            subscription.save()
+        return subscription

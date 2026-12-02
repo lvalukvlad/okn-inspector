@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from django.db.models import Case, Count, F, IntegerField, Min, Q, QuerySet, Value, When
-from django.db.models.functions import Cast, NullIf
+from django.db.models import Case, Count, IntegerField, Min, Q, QuerySet, Value, When
 from django.utils import timezone
 
 from heritage.models import (
@@ -39,26 +38,6 @@ def priority_case(today: date | None = None):
         output_field=IntegerField(),
     )
 
-def execution_rank_case(today: date | None = None):
-    """Порядок колонки «Статус исполнения»: истёк, в процессе, выполнено."""
-    today = today or timezone.localdate()
-    return Case(
-        When(status=ObligationStatus.COMPLETED, then=Value(2)),
-        When(deadline__lt=today, then=Value(0)),
-        default=Value(1),
-        output_field=IntegerField(),
-    )
-
-
-def numeric_text(field: str):
-    """Целое из строки цифр. Пустая строка и текст становятся пустыми и уходят в конец."""
-    return Case(
-        When(**{f"{field}__regex": r"^[0-9]+$"}, then=Cast(F(field), IntegerField())),
-        default=Value(None),
-        output_field=IntegerField(),
-    )
-
-
 def status_case():
     return Case(
         When(
@@ -74,57 +53,23 @@ def status_case():
     )
 
 
-OBLIGATION_SORTS = {
-    "order": ("order_number", False, True),
-    "object": ("object__name", True, False),
-    "address": ("object__address", True, False),
-    "category": ("object__category", True, False),
-    "project": ("project_works_date", False, False),
-    "production": ("production_works_date", False, False),
-    "status": ("execution_rank", False, False),
-    "valid": ("valid_until", False, False),
-    "deadline": ("deadline", False, False),
-    "issued": ("issued_date", False, False),
-}
-
-
-def _directed(field: str, direction: str, *, text: bool = False, numeric: bool = False):
-    if numeric:
-        expr = numeric_text(field)
-    elif text:
-        expr = NullIf(F(field), Value(""))
-    else:
-        expr = F(field)
-    if direction == "desc":
-        return expr.desc(nulls_last=True)
-    return expr.asc(nulls_last=True)
-
-
 def order_obligations(
-    queryset: QuerySet[Obligation],
-    sort: str = "priority",
-    direction: str | None = None,
+    queryset: QuerySet[Obligation], sort: str = "priority"
 ) -> QuerySet[Obligation]:
     queryset = queryset.annotate(
         priority_order=priority_case(),
         status_rank=status_case(),
-        execution_rank=execution_rank_case(),
     )
-    if sort == "issued" and direction is None:
-        direction = "desc"
-    direction = direction or "asc"
-    column = OBLIGATION_SORTS.get(sort)
-    if column is None:
-        return queryset.order_by(
-            "priority_order",
-            "deadline",
-            "status_rank",
-            "created_at",
-        )
-    field, text, numeric = column
+    if sort == "deadline":
+        return queryset.order_by("deadline", "status_rank", "created_at")
+    if sort == "object":
+        return queryset.order_by("object__name", "deadline", "created_at")
+    if sort == "issued":
+        return queryset.order_by("-issued_date", "object__name", "created_at")
     return queryset.order_by(
-        _directed(field, direction, text=text, numeric=numeric),
-        "object__name",
+        "priority_order",
+        "deadline",
+        "status_rank",
         "created_at",
     )
 

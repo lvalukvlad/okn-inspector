@@ -131,20 +131,12 @@ def keep_work_raw(raw: str, issued: date | None) -> str:
     return raw
 
 
-def _ocr_no_need(text: str) -> bool:
-    """OCR часто вставляет мусор между «отсутствует» и «необходимость»."""
-    folded = (text or "").casefold().replace("ё", "е")
-    left = folded.find("отсутств")
-    right = folded.find("необходим")
-    return left >= 0 and right > left and right - left <= 120
-
-
 def work_period(section: str) -> tuple[str, date | None]:
     """Текст срока и его последний день, если период можно прочитать."""
     text = _SPACE_RE.sub(" ", section or "").strip()
     if not text:
         return "", None
-    if _NO_NEED_RE.search(text) or is_no_need(text) or _ocr_no_need(text):
+    if _NO_NEED_RE.search(text) or is_no_need(text):
         return NO_NEED_TEXT, None
     if re.search(r"не\s+требуется", text, re.IGNORECASE):
         return "не требуется", None
@@ -361,51 +353,17 @@ def ocr_until_works(path: Path, *, max_pages: int = _OCR_MAX_PAGES) -> str:
     return prepare_ocr_text("\n".join(pages_until_works(pages)))
 
 
-def materials_root() -> Path:
-    """Каталог с PDF: OKN_MATERIALS или materials рядом с репозиторием."""
-    configured = os.getenv("OKN_MATERIALS")
-    if configured:
-        return Path(configured).expanduser()
-    return Path(__file__).resolve().parents[3] / "materials"
-
-
-def resolve_pdf_path(source: str) -> Path | None:
-    """Найти PDF по записанному пути, относительному corpus/ или хвосту corpus/."""
-    raw = (source or "").strip()
-    if not raw.lower().endswith(".pdf"):
-        return None
-    direct = Path(raw)
-    if direct.is_file():
-        return direct
-    root = materials_root()
-    normalized = raw.replace("\\", "/")
-    relative = Path(normalized)
-    if not relative.is_absolute():
-        candidate = root / relative
-        if candidate.is_file():
-            return candidate
-    marker = "corpus/"
-    index = normalized.find(marker)
-    if index >= 0:
-        candidate = root / normalized[index:]
-        if candidate.is_file():
-            return candidate
-    return None
-
-
 def document_pdf(document) -> Path | None:
-    found = resolve_pdf_path(getattr(document, "source_path", "") or "")
-    if found is not None:
-        return found
+    source = (document.source_path or "").strip()
+    if source.lower().endswith(".pdf"):
+        return Path(source)
     upload = getattr(document, "file", None)
     name = getattr(upload, "name", "") or ""
     if name.lower().endswith(".pdf"):
         try:
-            path = Path(upload.path)
+            return Path(upload.path)
         except (ValueError, OSError):
             return None
-        if path.is_file():
-            return path
     return None
 
 

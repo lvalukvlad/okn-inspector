@@ -14,7 +14,6 @@ from heritage.models import (
     Summary,
 )
 
-
 def _format_deadline(deadline: date | None, raw: str) -> str:
     if deadline:
         return deadline.strftime("%d.%m.%Y")

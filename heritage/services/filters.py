@@ -12,7 +12,6 @@ from heritage.models import (
     Obligation,
     ObligationStatus,
 )
-from heritage.services.places import filter_by_place
 from heritage.services.priority import order_obligations
 
 
@@ -91,7 +90,7 @@ def apply_obligation_filters(
     if data.get("condition"):
         queryset = queryset.filter(condition_level=data["condition"])
     if data.get("region"):
-        queryset = filter_by_place(queryset, data["region"])
+        queryset = queryset.filter(object__region=data["region"])
     if data.get("kind"):
         queryset = queryset.filter(object__kind__icontains=data["kind"])
     if data.get("object_type"):
@@ -131,11 +130,7 @@ def apply_obligation_filters(
             Q(issued_date__isnull=True) | Q(issued_date__gte=WORKING_ORDERS_FROM)
         )
 
-    return order_obligations(
-        queryset,
-        data.get("sort") or "priority",
-        data.get("dir"),
-    )
+    return order_obligations(queryset, data.get("sort") or "priority")
 
 
 def filter_payload(data: dict | None) -> dict:

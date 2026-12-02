@@ -57,17 +57,11 @@
             });
         });
 
-        zone.addEventListener("dragleave", function (event) {
-            event.preventDefault();
-            zone.classList.remove("is-drag");
-        });
-
-        zone.addEventListener("drop", function (event) {
-            event.preventDefault();
-            zone.classList.remove("is-drag");
-            if (!event.dataTransfer || !event.dataTransfer.files.length) return;
-            input.files = event.dataTransfer.files;
-            submitDropzone(zone, input);
+        ["dragleave", "drop"].forEach(function (name) {
+            zone.addEventListener(name, function (event) {
+                event.preventDefault();
+                zone.classList.remove("is-drag");
+            });
         });
 
         input.addEventListener("change", function () {
@@ -76,85 +70,8 @@
             if (label && input.files && input.files.length) {
                 label.textContent = input.files[0].name;
             }
-            submitDropzone(zone, input);
         });
     });
-
-    function submitDropzone(zone, input) {
-        const form = zone.closest("form");
-        if (form && input.files && input.files.length) {
-            form.submit();
-        }
-    }
-
-    document.querySelectorAll("table.js-col-sort").forEach(function (table) {
-        const headRow = table.tHead && table.tHead.rows[0];
-        if (!headRow) return;
-        Array.from(headRow.cells).forEach(function (cell, index) {
-            if (cell.dataset.sort === "off") return;
-            cell.classList.add("is-sortable");
-            cell.addEventListener("click", function () {
-                const tbody = table.tBodies[0];
-                if (!tbody) return;
-                const desc = cell.dataset.dir === "asc";
-                Array.from(headRow.cells).forEach(function (other) {
-                    delete other.dataset.dir;
-                    other.classList.remove("is-asc", "is-desc");
-                });
-                cell.dataset.dir = desc ? "desc" : "asc";
-                cell.classList.add(desc ? "is-desc" : "is-asc");
-                const groups = rowGroups(tbody);
-                groups.sort(function (left, right) {
-                    return compareCells(left[0], right[0], index, desc);
-                });
-                groups.forEach(function (group) {
-                    group.forEach(function (row) {
-                        tbody.appendChild(row);
-                    });
-                });
-            });
-        });
-    });
-
-    function compareCells(left, right, index, desc) {
-        const a = sortKey(left, index);
-        const b = sortKey(right, index);
-        if (a.kind === "empty" && b.kind === "empty") return 0;
-        if (a.kind === "empty") return 1;
-        if (b.kind === "empty") return -1;
-        if (a.value === b.value) return 0;
-        const order = a.value > b.value ? 1 : -1;
-        return desc ? -order : order;
-    }
-
-    function sortKey(row, index) {
-        const cell = row.cells[index];
-        const text = (cell ? cell.textContent : "").replace(/\s+/g, " ").trim();
-        if (!text || text === "—" || text === "-") return { kind: "empty", value: "" };
-        const number = text.match(/^№\s*(\d+)/);
-        if (number) return { kind: "num", value: Number(number[1]) };
-        if (/^\d+$/.test(text)) return { kind: "num", value: Number(text) };
-        const day = text.match(/^(\d{2})\.(\d{2})\.(\d{4})/);
-        if (day) return { kind: "date", value: day[3] + day[2] + day[1] };
-        return { kind: "text", value: text.toLocaleLowerCase("ru") };
-    }
-
-    function rowGroups(tbody) {
-        const rows = Array.from(tbody.rows);
-        const groups = [];
-        let index = 0;
-        while (index < rows.length) {
-            const span = Math.max.apply(
-                null,
-                Array.from(rows[index].cells).map(function (cell) {
-                    return cell.rowSpan || 1;
-                })
-            );
-            groups.push(rows.slice(index, index + span));
-            index += span;
-        }
-        return groups;
-    }
 
     // Всплывающие уведомления на остальных страницах
     document.querySelectorAll(".toast").forEach(function (toast) {
