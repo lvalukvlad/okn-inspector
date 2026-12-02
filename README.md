@@ -356,10 +356,6 @@ docker compose exec -T db pg_dump -U okn -d okn -Fc \
 - [docs/OPERATIONS.md](docs/OPERATIONS.md) — эксплуатация, бэкапы, индексация;
 - [SECURITY.md](SECURITY.md) — безопасность.
 
-README оформлен по обычным практикам GitHub. Если заказчику нужны формальные
-документы по ГОСТ 19/34 (описание программы, руководство оператора), их
-оформляют отдельным комплектом.
-
 ## Лицензия
 
 Proprietary. Все права защищены. См. [LICENSE](LICENSE).
