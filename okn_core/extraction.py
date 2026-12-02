@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from .llm import LLMClient
 from .prompts import render_prompt, schema_json
@@ -37,18 +36,6 @@ class ExtractionService:
 
         prepared, warnings = self._prepare_text(document_text)
 
-        # Временные файлы для проверки качества OCR.
-        Path("debug_ocr.txt").write_text(
-            document_text,
-            encoding="utf-8",
-        )
-
-        Path("debug_prepared.txt").write_text(
-            prepared,
-            encoding="utf-8",
-        )
-
-        # Формирование запроса к ИИ.
         messages = [
             {
                 "role": "system",
@@ -67,7 +54,6 @@ class ExtractionService:
             },
         ]
 
-        # Извлечение данных без использования кеша.
         result = self.llm.chat_json(
             messages,
             ExtractionResult,
@@ -77,28 +63,8 @@ class ExtractionService:
             cache=False,
         )
 
-        # Вывод полученных данных для диагностики.
-        print("\n===== РЕЗУЛЬТАТ ИЗВЛЕЧЕНИЯ =====")
-
-        for item in result.objects:
-            print(item.model_dump_json(indent=2))
-
-        print("\n===== ОТМЕНЁННЫЕ ПРИКАЗЫ =====")
-
-        for order in result.revoked_orders:
-            print(order.model_dump_json(indent=2))
-
-        print(
-            f"Найдено отменённых приказов: "
-            f"{len(result.revoked_orders)}"
-        )
-        
-        print("===== КОНЕЦ ИЗВЛЕЧЕНИЯ =====\n")
-
         result.warnings.extend(warnings)
 
-        # Оставляем только строки таблицы работ
-        # по сохранению объекта культурного наследия.
         original_count = len(result.objects)
 
         result.objects = [
@@ -115,17 +81,12 @@ class ExtractionService:
                 f"{removed_count}"
             )
 
-        # Восстанавливаем порядок строк исходной таблицы.
         result.objects.sort(
             key=lambda item: (
                 item.row_number is None,
                 item.row_number or 0,
             )
         )
-
-        print(f"Получено записей от ИИ: {original_count}")
-        print(f"Исключено лишних записей: {removed_count}")
-        print(f"Осталось записей: {len(result.objects)}")
 
         return result
 

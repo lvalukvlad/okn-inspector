@@ -657,7 +657,6 @@ def save_order(
             match,
         )
 
-    # Обновление существующего обязательства
     if (
         match.mode == "update"
         and match.obligation is not None
@@ -676,7 +675,6 @@ def save_order(
 
         return obligation
 
-    # Создание нового обязательства
     heritage_object = _object_for_save(match, data)
 
     obligation = Obligation(
@@ -689,8 +687,6 @@ def save_order(
 
     obligation.save()
 
-
-    # Определение актуальности приказов
     if as_new and reg and obligation.issued_date:
         newer = (
             heritage_object.obligations

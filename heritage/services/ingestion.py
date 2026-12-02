@@ -284,7 +284,6 @@ def _save_extraction_preview(
             "Не удалось извлечь сведения из документа."
         )
 
-    # Проверяем, относится ли документ к одному объекту.
     identities = {
         item.registration_number or item.object_name
         for item in result.objects

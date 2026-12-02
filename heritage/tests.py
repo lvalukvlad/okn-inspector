@@ -1649,13 +1649,24 @@ class OrderSaveTests(BaseViewTest):
             order_number="24",
         )
         everything = self.client.get(reverse("obligation_list"))
+        self.assertContains(everything, "Все годы.")
         self.assertContains(everything, "№18")
         self.assertContains(everything, "№24")
         self.assertContains(everything, "с 2018")
         self.assertContains(everything, "с 2024")
-        narrowed = self.client.get(reverse("obligation_list"), {"scope": "2024"})
-        self.assertNotContains(narrowed, "№18")
+        narrowed = self.client.get(reverse("obligation_list"), {"scope": "2018"})
+        self.assertContains(narrowed, "Приказы с 2018 года.")
+        self.assertContains(narrowed, "№18")
         self.assertContains(narrowed, "№24")
+        names = [item.object.name for item in narrowed.context["page"].object_list]
+        self.assertLess(
+            names.index("Приказ восемнадцатого"),
+            names.index("Приказ двадцать четвёртого"),
+        )
+        hidden = self.client.get(reverse("obligation_list"), {"scope": "2024"})
+        self.assertContains(hidden, "Приказы с 2024 года.")
+        self.assertNotContains(hidden, "№18")
+        self.assertContains(hidden, "№24")
 
 
 class CustomerRuleTests(BaseViewTest):

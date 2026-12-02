@@ -332,7 +332,6 @@ class OrderSaveForm(forms.Form):
                 "с таким регистрационным номером."
             )
 
-        # Обработка сроков проектных и производственных работ.
         for prefix in ("project_works", "production_works"):
             raw_field = f"{prefix}_raw"
             date_field = f"{prefix}_date"
@@ -343,15 +342,12 @@ class OrderSaveForm(forms.Form):
                 self.initial.get(raw_field) or ""
             ).strip()
 
-            # Если пользователь не менял исходный срок,
-            # сохраняем ранее извлечённую дату.
+            # Текст срока не меняли — остаётся прежняя дата.
             if raw == initial_raw:
                 explicit_date = parse_date(
                     self.initial.get(date_field)
                 )
             else:
-                # Если срок изменён, старая дата
-                # больше не должна использоваться.
                 explicit_date = None
 
             normalized_raw, normalized_date = normalize_work(

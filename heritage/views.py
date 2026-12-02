@@ -437,7 +437,6 @@ def document_detail(request, pk):
     if request.method == "POST":
         action = request.POST.get("action")
 
-        # Проверка регистрационного номера.
         if action == "check":
 
             order_form = OrderSaveForm(
@@ -494,7 +493,6 @@ def document_detail(request, pk):
                     "привязан к существующему объекту."
                 )
 
-        # Сохранение приказа.
         elif action in {"save", "save_as_new"}:
 
             order_form = OrderSaveForm(
@@ -540,7 +538,6 @@ def document_detail(request, pk):
                     request.POST
                 )
 
-        # Повторное извлечение данных.
         elif action == "process":
 
             if document.obligations.exists():
@@ -627,7 +624,6 @@ def document_detail(request, pk):
             url = reverse("document_detail", args=[document.pk])
             return redirect(f"{url}?reread=1")
 
-        # Переиндексация документа.
         elif action == "reindex":
 
             try:
@@ -966,10 +962,17 @@ def obligation_list(request):
     data["sort"] = sort
     if request.GET.get("dir") in {"asc", "desc"}:
         data["dir"] = request.GET.get("dir")
+    scope = (data.get("scope") or "all").strip()
+    column_sort = sort if request.GET.get("sort") in OBLIGATION_SORTS else ""
+    if scope.isdigit() and not column_sort:
+        data["sort"] = "issued"
+        data["dir"] = "asc"
+    period_note = (
+        f"Приказы с {scope} года." if scope.isdigit() else "Все годы."
+    )
     obligations = _filtered_obligations(data)
     paginator = Paginator(obligations, 50)
     page = paginator.get_page(request.GET.get("page"))
-    column_sort = sort if request.GET.get("sort") in OBLIGATION_SORTS else ""
     return render(
         request,
         "heritage/obligation_list.html",
@@ -977,6 +980,7 @@ def obligation_list(request):
             "page": page,
             "form": form,
             "total": obligations.count(),
+            "period_note": period_note,
             "today": today,
             "sort": column_sort,
             "direction": data.get("dir") or "",
