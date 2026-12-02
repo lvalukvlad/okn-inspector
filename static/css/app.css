@@ -1365,3 +1365,281 @@ details.chunks summary { color: var(--muted); cursor: pointer; font-size: 12px; 
         margin-top: 0;
     }
 }
+/* ---------- Calendar: year and month views ---------- */
+
+.calendar-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-bottom: 18px;
+}
+
+.calendar-mode-switch {
+    display: flex;
+    gap: 6px;
+}
+
+.calendar-mode-switch .button {
+    min-width: 90px;
+}
+
+.calendar-filter {
+    display: flex;
+    gap: 8px;
+}
+
+.calendar-filter select {
+    min-height: 40px;
+    min-width: 230px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+}
+
+.calendar-summary {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.calendar-summary-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.calendar-summary-card > span {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.calendar-summary-card > strong {
+    font-size: 30px;
+    line-height: 1.2;
+    color: var(--heading);
+}
+
+.calendar-summary-card .calendar-warning-text {
+    color: var(--warn);
+}
+
+.calendar-summary-card .calendar-danger-text {
+    color: var(--bad);
+}
+
+.calendar-year-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.calendar-month-card {
+    display: flex;
+    flex-direction: column;
+    min-height: 155px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-top: 4px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    transition: background 150ms, border-color 150ms;
+}
+
+.calendar-month-card:hover {
+    background: var(--surface-2);
+    border-color: var(--accent);
+}
+
+.calendar-month-card h3 {
+    margin: 0 0 12px;
+    font-size: 16px;
+}
+
+.calendar-month-count {
+    font-size: 30px;
+    line-height: 1.2;
+    color: var(--heading);
+    margin-bottom: 5px;
+}
+
+.calendar-month-card.is-current {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.calendar-month-none .calendar-month-count {
+    color: var(--faint);
+}
+
+.calendar-month-ok {
+    border-top-color: var(--ok);
+}
+
+.calendar-month-warning {
+    border-top-color: var(--warn);
+}
+
+.calendar-month-critical,
+.calendar-month-overdue {
+    border-top-color: var(--bad);
+}
+
+.calendar-month-ok .calendar-month-count {
+    color: var(--ok);
+}
+
+.calendar-month-warning .calendar-month-count {
+    color: var(--warn);
+}
+
+.calendar-month-critical .calendar-month-count,
+.calendar-month-overdue .calendar-month-count {
+    color: var(--bad);
+}
+
+.calendar-month-detail {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.calendar-month-detail b {
+    color: var(--text);
+}
+
+.calendar-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    margin-top: 20px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.calendar-legend > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.calendar-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+}
+
+.calendar-dot-ok {
+    background: var(--ok);
+}
+
+.calendar-dot-warning {
+    background: var(--warn);
+}
+
+.calendar-dot-critical {
+    background: var(--bad);
+}
+
+.calendar-dot-overdue {
+    background: var(--bad);
+    outline: 1px solid var(--bad);
+    outline-offset: 2px;
+}
+
+.calendar-explanation {
+    margin-top: 14px;
+    margin-bottom: 0;
+    line-height: 1.6;
+}
+
+.calendar-event-kind {
+    display: block;
+    font-size: 10px;
+    opacity: 0.85;
+}
+
+.calendar-deadlines {
+    margin-top: 18px;
+}
+
+.calendar-table-scroll {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.calendar-deadline-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.calendar-deadline-table th,
+.calendar-deadline-table td {
+    padding: 13px 12px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: middle;
+}
+
+.calendar-deadline-table th {
+    background: var(--surface-2);
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.calendar-deadline-table td:first-child {
+    min-width: 200px;
+    max-width: 340px;
+    overflow-wrap: anywhere;
+}
+
+.calendar-deadline-table tbody tr:hover {
+    background: var(--surface-2);
+}
+
+.calendar-deadline-table td .small {
+    margin-top: 5px;
+}
+
+@media (max-width: 1100px) {
+    .calendar-summary {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .calendar-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 650px) {
+    .calendar-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .calendar-year-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .calendar-month-card {
+        padding: 12px;
+        min-height: 140px;
+    }
+
+    .calendar-filter {
+        width: 100%;
+    }
+
+    .calendar-filter select {
+        width: 100%;
+        min-width: 0;
+    }
+}
