@@ -146,6 +146,25 @@ class ExtractedObligation(BaseModel):
         ),
     )
 
+    table_id: int = Field(
+        default=1,
+        ge=1,
+        description=(
+            "Порядковый номер отдельной исходной таблицы "
+            "в документе. Все строки одной таблицы "
+            "должны иметь одинаковый table_id."
+        ),
+    )
+
+    table_group: str | None = Field(
+        default=None,
+        description=(
+            "Дословный заголовок группы помещений "
+            "с кадастровыми номерами, если он присутствует "
+            "в исходной таблице."
+        ),
+    )
+
     @field_validator(
         "object_name",
         "object_address",
@@ -168,6 +187,7 @@ class ExtractedObligation(BaseModel):
         "table_note",
         "work_name",
         "table_type",
+        "table_group",
         mode="before",
     )
     @classmethod

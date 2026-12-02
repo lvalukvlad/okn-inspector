@@ -308,7 +308,64 @@ def _document_text_note(document: Document) -> tuple[bool, str]:
     document.save(update_fields=["metadata", "updated_at"])
     return revocation, error
 
+def _group_preservation_tables(rows):
+    groups = {}
 
+    for item in rows:
+        item = item.copy()
+        table_id = item.get("table_id") or 1
+
+        if table_id not in groups:
+            groups[table_id] = {
+                "table_id": table_id,
+                "table_group": item.get("table_group"),
+                "rows": [],
+            }
+
+        groups[table_id]["rows"].append(item)
+
+    for group in groups.values():
+        group_rows = group["rows"]
+
+        group_rows.sort(
+            key=lambda item: (
+                item.get("row_number") is None,
+                item.get("row_number") or 0,
+            )
+        )
+
+        # Проверяем корректность объединённых ячеек.
+        covered = 0
+        valid = True
+
+        for index, item in enumerate(group_rows):
+            span = item.get("note_rowspan") or 1
+
+            if covered > 0:
+                if not item.get("note_covered") or span != 1:
+                    valid = False
+                    break
+
+                covered -= 1
+
+            else:
+                if item.get("note_covered"):
+                    valid = False
+                    break
+
+                if span > len(group_rows) - index:
+                    valid = False
+                    break
+
+                covered = span - 1
+
+        # Если структура нарушена, отключаем объединение.
+        if not valid:
+            for item in group_rows:
+                item["note_rowspan"] = 1
+                item["note_covered"] = False
+
+    return [groups[key] for key in sorted(groups)]
 
 @login_required
 def document_detail(request, pk):
@@ -552,7 +609,9 @@ def document_detail(request, pk):
             "extracted_obligations": (
                 document.metadata or {}
             ).get("extracted_obligations", []),
-
+            "preservation_tables": _group_preservation_tables(
+                metadata.get("extracted_obligations", [])
+            ),
             "order_form": order_form,
             "level_source_pages": level_source_pages,
             "details_source_pages": details_source_pages,
@@ -937,6 +996,11 @@ def obligation_detail(request, pk):
             "extracted_obligations": (
                 obligation.document.metadata or {}
             ).get("extracted_obligations", []),
+            "preservation_tables": _group_preservation_tables(
+                (obligation.document.metadata or {}).get(
+                    "extracted_obligations", []
+                )
+            ),
             "reminders": reminders,
             "visits": obligation.visits.all(),
             "visit_form": ControlVisitForm(initial={"visited_on": timezone.localdate()}),

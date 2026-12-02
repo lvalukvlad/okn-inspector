@@ -365,23 +365,30 @@
         </a>
     </div>
 
-    {% if extracted_obligations or obligations %}
-    <div class="table-wrap">
-        <table class="preservation-table">
-            <thead>
-                <tr>
-                    <th>№ п/п</th>
-                    <th>Состав (перечень) видов работ</th>
-                    <th>Сроки (периодичность) проведения работ</th>
-                    <th>Примечание</th>
-                    <th>Статус</th>
-                </tr>
-            </thead>
+    {% if preservation_tables %}
 
-            <tbody>
-                {% if extracted_obligations %}
+        {% for group in preservation_tables %}
 
-                    {% for item in extracted_obligations %}
+        {% if group.table_group %}
+        <h3 style="margin: 16px 0 12px; overflow-wrap: anywhere;">
+            {{ group.table_group }}
+        </h3>
+        {% endif %}
+
+        <div class="table-wrap" style="margin-bottom: 16px;">
+            <table class="preservation-table">
+                <thead>
+                    <tr>
+                        <th>№ п/п</th>
+                        <th>Состав (перечень) видов работ</th>
+                        <th>Сроки (периодичность) проведения работ</th>
+                        <th>Примечание</th>
+                        <th>Статус</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for item in group.rows %}
                     <tr>
                         <td style="text-align: center;">
                             {{ item.row_number|default:forloop.counter }}.
@@ -417,9 +424,27 @@
                         </td>
                     </tr>
                     {% endfor %}
+                </tbody>
+            </table>
+        </div>
 
-                {% else %}
+        {% endfor %}
 
+    {% elif obligations %}
+
+        <div class="table-wrap">
+            <table class="preservation-table">
+                <thead>
+                    <tr>
+                        <th>№ п/п</th>
+                        <th>Состав (перечень) видов работ</th>
+                        <th>Сроки (периодичность) проведения работ</th>
+                        <th>Примечание</th>
+                        <th>Статус</th>
+                    </tr>
+                </thead>
+
+                <tbody>
                     {% for item in obligations %}
                     <tr>
                         <td>{{ forloop.counter }}.</td>
@@ -437,20 +462,20 @@
                         </td>
                     </tr>
                     {% endfor %}
-
-                {% endif %}
-            </tbody>
-        </table>
-    </div>
+                </tbody>
+            </table>
+        </div>
 
     {% else %}
-    <div class="empty-state">
-        {% include "includes/icon.html" with name="obligations" %}
-        <p>
-            Данные о работах пока отсутствуют.
-            Выполните извлечение данных.
-        </p>
-    </div>
+
+        <div class="empty-state">
+            {% include "includes/icon.html" with name="obligations" %}
+            <p>
+                Данные о работах пока отсутствуют.
+                Выполните извлечение данных.
+            </p>
+        </div>
+
     {% endif %}
 </section>
 
