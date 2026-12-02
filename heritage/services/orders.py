@@ -141,18 +141,27 @@ def normalize_work(
     explicit: date | None = None,
 ) -> tuple[str, date | None]:
 
+    from heritage.services.order_text import period_end
+
     text = (raw or "").strip()
 
+    # Пустой срок.
     if not text:
         return "", None
 
+    # Работы не требуются.
     if is_no_need(text):
         return NO_NEED_TEXT, None
 
-    if text.casefold() == "постоянно":
+    if text.casefold() in (
+        "постоянно",
+        "не требуется",
+        "не предусмотрено",
+        "бессрочно",
+    ):
         return text, None
 
-    # Диапазон годов: 2025-2028, 2025–2028, 2025—2028.
+    # Диапазон годов: 2025-2028, 2025–2028.
     match = re.fullmatch(
         r"(\d{4})\s*[-–—]\s*(\d{4})",
         text,
@@ -176,11 +185,18 @@ def normalize_work(
 
         return text, None
 
-    # Точная или ранее извлечённая дата.
-    parsed = parse_date(text) or explicit
+    # Конкретная дата или срок внутри текста:
+    # "До 2032 года включительно"
+    # "2028 год"
+    # "До 15.06.2027"
+    calculated_date = parse_date(text) or period_end(text)
 
-    return text, parsed
+    if calculated_date is not None:
+        return text, calculated_date
 
+    # Ранее извлечённая дата, если срок
+    # невозможно определить из текста.
+    return text, explicit
 
 def parse_order_title(title: str) -> ParsedTitle:
     text = _SPACE_RE.sub(" ", (title or "").strip())
@@ -354,18 +370,24 @@ def _fill_object(heritage_object: HeritageObject, data: dict) -> HeritageObject:
 
 
 def _fill_obligation(obligation: Obligation, data: dict) -> Obligation:
+    from heritage.services.order_text import date_not_before_issue
+
     project_raw, project_date = normalize_work(
         data.get("project_works_raw"),
         parse_date(data.get("project_works_date")),
     )
+
     production_raw, production_date = normalize_work(
         data.get("production_works_raw"),
         parse_date(data.get("production_works_date")),
     )
+
     obligation.order_number = (data.get("order_number") or "").strip()[:50]
     obligation.issued_date = parse_date(data.get("issued_date"))
+
     obligation.project_works_raw = project_raw
     obligation.project_works_date = project_date
+
     if "condition_level" in data:
         obligation.condition_level = (
             data.get("condition_level")
@@ -376,24 +398,48 @@ def _fill_obligation(obligation: Obligation, data: dict) -> Obligation:
         obligation.condition_details = (
             data.get("condition_details") or ""
         ).strip()
+
     obligation.production_works_raw = production_raw
     obligation.production_works_date = production_date
+
     if data.get("authority"):
         obligation.authority = data["authority"]
+
     if data.get("level"):
         obligation.level = data["level"]
+
     if data.get("site_title"):
         obligation.site_title = data["site_title"]
+
     if data.get("source_url"):
         obligation.source_url = data["source_url"]
+
     if data.get("requirement_type"):
         obligation.requirement_type = data["requirement_type"]
     elif not obligation.requirement_type:
         obligation.requirement_type = "охранное обязательство"
-    apply_legal_status(obligation)
-    sync_deadline_from_works(obligation)
-    return obligation
 
+    # Проверяем, что сроки работ не раньше даты приказа.
+    obligation.project_works_date = date_not_before_issue(
+        obligation.project_works_date,
+        obligation.issued_date,
+    )
+
+    obligation.production_works_date = date_not_before_issue(
+        obligation.production_works_date,
+        obligation.issued_date,
+    )
+
+    # Определяем актуальность приказа.
+    apply_legal_status(obligation)
+
+    # Автоматически рассчитываем ближайший срок.
+    sync_deadline_from_works(
+        obligation,
+        clear_missing=True,
+    )
+
+    return obligation
 
 def _object_for_save(match: OrderMatch, data: dict) -> HeritageObject:
     if match.heritage_object is not None and match.mode in {"update", "branch", "new"}:

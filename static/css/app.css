@@ -1643,3 +1643,281 @@ details.chunks summary { color: var(--muted); cursor: pointer; font-size: 12px; 
         min-width: 0;
     }
 }
+/* ---------- Compact calendar ---------- */
+
+.calendar-page .page-head {
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.calendar-page .page-head h1 {
+    font-size: 30px;
+    line-height: 1.15;
+}
+
+.calendar-page .page-head p {
+    margin-top: 4px;
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.calendar-page .head-actions {
+    gap: 6px;
+}
+
+/* Компактные кнопки */
+
+.calendar-page .button {
+    min-height: 32px;
+    padding: 6px 12px;
+    font-size: 12px;
+}
+
+/* Панель переключения и фильтрации */
+
+.calendar-page .calendar-toolbar {
+    padding: 8px 12px;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.calendar-page .calendar-mode-switch .button {
+    min-width: 75px;
+}
+
+.calendar-page .calendar-filter select {
+    min-height: 32px;
+    padding: 5px 10px;
+    font-size: 13px;
+}
+
+/* Карточки статистики */
+
+.calendar-page .calendar-summary {
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.calendar-page .calendar-summary-card {
+    padding: 9px 12px;
+    gap: 3px;
+    box-shadow: none;
+}
+
+.calendar-page .calendar-summary-card > span {
+    font-size: 11px;
+    line-height: 1.3;
+}
+
+.calendar-page .calendar-summary-card > strong {
+    font-size: 24px;
+    line-height: 1.1;
+}
+
+/* Основное расположение календаря */
+
+.calendar-page .calendar-layout {
+    display: grid;
+    grid-template-columns:
+        minmax(0, 1.9fr)
+        minmax(270px, 1fr);
+    gap: 12px;
+    align-items: start;
+}
+
+.calendar-page .calendar-layout > .panel {
+    min-width: 0;
+    padding: 12px;
+}
+
+/* Годовой календарь: 4 столбца, 3 ряда */
+
+.calendar-page .calendar-year-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.calendar-page .calendar-month-card {
+    min-height: 88px;
+    padding: 8px 10px;
+    border-top-width: 3px;
+    border-radius: 8px;
+}
+
+.calendar-page .calendar-month-card h3 {
+    margin: 0 0 4px;
+    font-size: 13px;
+    line-height: 1.3;
+}
+
+.calendar-page .calendar-month-count {
+    font-size: 23px;
+    line-height: 1.1;
+    margin-bottom: 3px;
+}
+
+.calendar-page .calendar-month-card .small {
+    font-size: 11px;
+}
+
+.calendar-page .calendar-month-detail {
+    margin-top: 3px;
+    gap: 4px;
+    font-size: 10px;
+    line-height: 1.3;
+}
+
+.calendar-page .calendar-month-detail span {
+    overflow-wrap: anywhere;
+}
+
+/* Обозначения срочности */
+
+.calendar-page .calendar-legend {
+    gap: 6px 12px;
+    margin-top: 12px;
+    font-size: 11px;
+}
+
+.calendar-page .calendar-dot {
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+}
+
+.calendar-page .calendar-explanation {
+    margin-top: 8px;
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+/* Правая карточка контрольного срока */
+
+.calendar-page .calendar-layout aside .panel-header {
+    margin-bottom: 8px;
+}
+
+.calendar-page .calendar-layout aside h2 {
+    font-size: 18px;
+}
+
+.calendar-page .calendar-layout aside .panel-header p {
+    font-size: 11px;
+}
+
+.calendar-page .calendar-object-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    margin: 6px 0 10px;
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+.calendar-page .source-meta {
+    gap: 5px;
+}
+
+.calendar-page .source-meta-row {
+    padding-bottom: 5px;
+    gap: 8px;
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.calendar-page .source-meta-row > span {
+    min-width: 0;
+}
+
+.calendar-page .calendar-detail-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.calendar-page .calendar-layout .empty-state {
+    padding: 18px 8px;
+}
+
+/* Месячный календарь */
+
+.calendar-page .calendar-grid {
+    gap: 4px;
+}
+
+.calendar-page .calendar-cell {
+    min-width: 0;
+    min-height: 58px;
+    height: 72px;
+    padding: 5px;
+    overflow-y: auto;
+}
+
+.calendar-page .calendar-day {
+    font-size: 12px;
+}
+
+.calendar-page .calendar-event {
+    padding: 3px 4px;
+    margin-top: 3px;
+    font-size: 10px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.calendar-page .calendar-event-kind {
+    font-size: 9px;
+}
+
+/* Таблица сроков остаётся снизу */
+
+.calendar-page .calendar-deadlines {
+    margin-top: 12px;
+}
+
+/* Адаптация под небольшие экраны */
+
+@media (max-width: 1180px) {
+    .calendar-page .calendar-layout {
+        grid-template-columns:
+            minmax(0, 1.7fr)
+            minmax(250px, 1fr);
+    }
+}
+
+@media (max-width: 980px) {
+    .calendar-page .calendar-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .calendar-page .calendar-summary {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 650px) {
+    .calendar-page .page-head {
+        flex-wrap: wrap;
+    }
+
+    .calendar-page .calendar-year-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .calendar-page .calendar-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .calendar-page .calendar-month-card {
+        min-height: 85px;
+    }
+
+    .calendar-page .calendar-filter select {
+        min-width: 0;
+        width: 100%;
+    }
+}
