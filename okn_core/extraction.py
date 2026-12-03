@@ -105,6 +105,7 @@ class ExtractionService:
             item
             for item in result.objects
             if item.table_type == "preservation_works"
+            and (item.work_name or "").strip() not in {"", "—", "-"}
         ]
 
         removed_count = original_count - len(result.objects)

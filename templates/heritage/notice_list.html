@@ -11,19 +11,33 @@
 </div>
 
 <section class="panel">
-    {% if notices %}
-    <div class="deadline-list">
-        {% for item in notices %}
-        <a class="deadline-item" href="{% url 'object_detail' item.obligation.object.pk %}">
-            <span class="deadline-main">
-                <strong>{{ item.obligation.object.name }}</strong>
-                <span>{% if item.obligation.order_number %}№{{ item.obligation.order_number }}{% endif %}{% if item.obligation.issued_date %}{% if item.obligation.order_number %} · {% endif %}{{ item.obligation.issued_date|date:"d.m.Y" }}{% endif %}{% if item.obligation.valid_until %}{% if item.obligation.order_number or item.obligation.issued_date %} · {% endif %}до {{ item.obligation.valid_until|date:"d.m.Y" }}{% endif %}</span>
-            </span>
-            <span class="deadline-status">{{ item.get_kind_display }}</span>
-            <span class="deadline-when">{{ item.obligation.deadline|date:"d.m.Y" }}</span>
-            <span class="deadline-left timer-{{ item.obligation.urgency }}">{{ item.obligation.days_left_label }}</span>
-        </a>
-        {% endfor %}
+    {% if page.object_list %}
+    <div class="table-wrap">
+        <table>
+            <thead><tr>
+                <th>{% include "heritage/_sort_link.html" with key="object" label="Объект" %}</th>
+                <th>{% include "heritage/_sort_link.html" with key="kind" label="Напоминание" %}</th>
+                <th>{% include "heritage/_sort_link.html" with key="deadline" label="Срок" %}</th>
+                <th></th>
+            </tr></thead>
+            <tbody>
+            {% for item in page.object_list %}
+            <tr>
+                <td>
+                    <a class="cell-main" href="{% url 'object_detail' item.obligation.object.pk %}">{{ item.obligation.object.name }}</a>
+                    <div class="cell-sub">{% if item.obligation.order_number %}№{{ item.obligation.order_number }}{% endif %}{% if item.obligation.issued_date %}{% if item.obligation.order_number %} · {% endif %}{{ item.obligation.issued_date|date:"d.m.Y" }}{% endif %}{% if item.obligation.valid_until %}{% if item.obligation.order_number or item.obligation.issued_date %} · {% endif %}до {{ item.obligation.valid_until|date:"d.m.Y" }}{% endif %}</div>
+                </td>
+                <td><span class="timer-label timer-{{ item.obligation.urgency }}">{{ item.obligation.days_left_label }}</span></td>
+                <td>
+                    {% if item.obligation.deadline %}{{ item.obligation.deadline|date:"d.m.Y" }}{% else %}—{% endif %}
+                </td>
+                <td class="open-cell">
+                    <a class="link-arrow" href="{% url 'object_detail' item.obligation.object.pk %}">Открыть {% include "includes/icon.html" with name="arrow-right" %}</a>
+                </td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
     </div>
     {% else %}
     <div class="empty-state">
@@ -32,4 +46,5 @@
     </div>
     {% endif %}
 </section>
+{% include "heritage/_pagination.html" with page=page %}
 {% endblock %}

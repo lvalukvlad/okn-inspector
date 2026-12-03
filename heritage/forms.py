@@ -8,10 +8,7 @@ from .models import (
     ConditionLevel,
     Document,
     HeritageObject,
-    NotificationChannel,
     Obligation,
-    Subscription,
-    SubscriptionFrequency,
 )
 
 
@@ -110,8 +107,8 @@ class ObligationEditForm(forms.ModelForm):
         return self.cleaned_data.get("condition_level") or ConditionLevel.UNKNOWN
 
     def clean(self):
-        from .services.orders import normalize_work
         from .services.order_text import date_not_before_issue
+        from .services.orders import normalize_work
 
         cleaned = super().clean()
         issued = cleaned.get("issued_date")
@@ -197,37 +194,34 @@ class ObligationFilterForm(forms.Form):
         label="Срок до",
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
-    sort = forms.ChoiceField(
-        required=False,
-        label="Сортировка",
-        choices=[
-            ("priority", "По приоритету"),
-            ("deadline", "По сроку"),
-            ("issued", "По дате приказа"),
-            ("object", "По объекту"),
-        ],
-        initial="priority",
-    )
+    sort = forms.CharField(required=False, label="Сортировка")
     legal = forms.ChoiceField(
         label="Актуальность",
         required=False,
         choices=[
+            ("all", "Все приказы"),
             ("active", "Действует"),
             ("expired", "Неактуален, срок истёк"),
             ("voided", "Утратил силу"),
-            ("all", "Все приказы"),
         ],
-        initial="active",
+        initial="all",
     )
     scope = forms.ChoiceField(
         required=False,
         label="Период",
-        choices=[
-            ("working", "С 2021 года"),
-            ("all", "Все даты"),
-        ],
-        initial="working",
+        choices=[("all", "Все годы")],
+        initial="all",
     )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        years = Obligation.objects.exclude(issued_date__isnull=True).dates(
+            "issued_date", "year"
+        )
+        self.fields["scope"].choices = [
+            ("all", "Все годы"),
+            *[(str(item.year), f"с {item.year}") for item in years],
+        ]
 
 
 
@@ -338,7 +332,6 @@ class OrderSaveForm(forms.Form):
                 "с таким регистрационным номером."
             )
 
-        # Обработка сроков проектных и производственных работ.
         for prefix in ("project_works", "production_works"):
             raw_field = f"{prefix}_raw"
             date_field = f"{prefix}_date"
@@ -349,15 +342,12 @@ class OrderSaveForm(forms.Form):
                 self.initial.get(raw_field) or ""
             ).strip()
 
-            # Если пользователь не менял исходный срок,
-            # сохраняем ранее извлечённую дату.
+            # Текст срока не меняли — остаётся прежняя дата.
             if raw == initial_raw:
                 explicit_date = parse_date(
                     self.initial.get(date_field)
                 )
             else:
-                # Если срок изменён, старая дата
-                # больше не должна использоваться.
                 explicit_date = None
 
             normalized_raw, normalized_date = normalize_work(
@@ -383,6 +373,8 @@ class MapFilterForm(forms.Form):
             ("overdue", "Просрочено"),
             ("critical", "До 20 дней"),
             ("warning", "21–30 дней"),
+            ("planned", "Больше 30 дней"),
+            ("none", "Без срока"),
         ],
     )
 
@@ -418,34 +410,31 @@ class VoidOrderForm(forms.Form):
         return reason
 
 
-class SubscriptionForm(forms.ModelForm):
-    region = forms.CharField(required=False, label="Регион")
-    object_type = forms.CharField(required=False, label="Тип объекта")
+class ProfileForm(forms.Form):
+    username = forms.CharField(label="Логин", max_length=150)
 
-    class Meta:
-        model = Subscription
-        fields = ["frequency", "channel", "telegram_chat_id", "active"]
-        labels = {
-            "frequency": "Периодичность сводки",
-            "channel": "Канал",
-            "telegram_chat_id": "Telegram chat id",
-            "active": "Подписка активна",
-        }
-
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
         super().__init__(*args, **kwargs)
-        self.fields["frequency"].choices = SubscriptionFrequency.choices
-        self.fields["channel"].choices = NotificationChannel.choices
-        filters = (self.instance.filter_json or {}) if self.instance.pk else {}
-        self.fields["region"].initial = filters.get("region", "")
-        self.fields["object_type"].initial = filters.get("object_type", "")
 
-    def save(self, commit=True):
-        subscription = super().save(commit=False)
-        subscription.filter_json = {
-            "region": self.cleaned_data.get("region", "").strip(),
-            "object_type": self.cleaned_data.get("object_type", "").strip(),
-        }
-        if commit:
-            subscription.save()
-        return subscription
+    def clean_username(self):
+        import re
+
+        from django.contrib.auth import get_user_model
+
+        username = (self.cleaned_data.get("username") or "").strip()
+        if not username:
+            raise forms.ValidationError("Логин не может быть пустым.")
+        if not re.fullmatch(r"[\w.@+-]+", username):
+            raise forms.ValidationError(
+                "Логин может содержать буквы, цифры и символы @ . + - _."
+            )
+
+        taken = get_user_model().objects.filter(username__iexact=username)
+        if self.user is not None:
+            taken = taken.exclude(pk=self.user.pk)
+        if taken.exists():
+            raise forms.ValidationError("Такой логин уже занят.")
+        return username
+
+

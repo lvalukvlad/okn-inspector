@@ -1,0 +1,49 @@
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: okn
+      POSTGRES_PASSWORD: okn
+      POSTGRES_DB: okn
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - okn_pg18:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U okn -d okn"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://okn:okn@db:5432/okn
+      DJANGO_DEBUG: "0"
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-django-insecure-okn-dev-only-change-me}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      OKN_MATERIALS: /materials
+      CHROMA_DIR: /app/.chroma
+      EMBEDDING_CACHE_DIR: /app/.cache/fastembed
+      EMBEDDING_MODEL: ${OKN_EMBEDDING_MODEL:-intfloat/multilingual-e5-large}
+      EMBEDDING_QUERY_PREFIX: "query: "
+      EMBEDDING_PASSAGE_PREFIX: "passage: "
+      OKN_OCR_WORKERS: "6"
+    volumes:
+      - ./data/uploads:/app/data/uploads
+      - ${OKN_CHROMA_HOST:-./data/chroma}:/app/.chroma
+      - ${OKN_FASTEMBED_HOST:-./.cache/fastembed}:/app/.cache/fastembed
+      - ${OKN_MATERIALS:-../materials}:/materials:ro
+      - ${OKN_CORPUS:-../materials/corpus}:/materials/corpus:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  okn_pg18:

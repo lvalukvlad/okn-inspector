@@ -21,6 +21,15 @@
                     Загружен
                 </span>
             {% endif %}
+            <form method="post"
+                  action="{% url 'document_delete' document.pk %}"
+                  class="inline-form"
+                  onsubmit="return confirm('Удалить документ, его обязательства и объекты без других приказов? Загруженный файл будет удалён. Действие необратимо.');">
+                {% csrf_token %}
+                <button class="button button-danger" type="submit">
+                    Удалить документ
+                </button>
+            </form>
     </div>
 </div>
 
@@ -80,8 +89,8 @@
     <div class="condition-source" id="level-source">
         Источник:
         {% for page in level_source_pages %}
-            {% if document.file %}
-                <a href="{{ document.file.url }}#page={{ page }}"
+            {% if pdf_url %}
+                <a href="{{ pdf_url }}#page={{ page }}"
                    target="_blank"
                    rel="noopener noreferrer">
                     стр. {{ page }}
@@ -106,8 +115,8 @@
     <div class="condition-source" id="details-source">
         Источник:
         {% for page in details_source_pages %}
-            {% if document.file %}
-                <a href="{{ document.file.url }}#page={{ page }}"
+            {% if pdf_url %}
+                <a href="{{ pdf_url }}#page={{ page }}"
                    target="_blank"
                    rel="noopener noreferrer">
                     стр. {{ page }}
@@ -202,7 +211,6 @@
             или заполните сведения вручную.
         </div>
         {% endif %}
-
 
         {% if revoked_orders %}
 
@@ -300,7 +308,6 @@
 
         {% endif %}
 
-
         <div id="extraction-progress"
              class="document-notice info full"
              role="status"
@@ -330,9 +337,9 @@
         </div>
     </div>
 
-    {% if document.file %}
+    {% if pdf_url %}
     <a class="link-arrow"
-       href="{{ document.file.url }}"
+       href="{{ pdf_url }}"
        target="_blank"
        rel="noopener">
         Открыть исходный файл
@@ -340,6 +347,56 @@
     </a>
     {% endif %}
 </section>
+
+{% if is_saved %}
+<section class="panel" style="margin-top: 18px;">
+    <div class="panel-header">
+        <div>
+            <h2>Сроки проектных и производственных работ</h2>
+        </div>
+        {% if needs_deadline_reread %}
+        <form method="post">
+            {% csrf_token %}
+            <button class="button" type="submit" name="action" value="reread_deadlines">
+                Дочитать сроки
+            </button>
+        </form>
+        {% endif %}
+    </div>
+    {% for item in obligations %}
+    <div class="source-meta-row">
+        <span>Приказ{% if item.order_number %} № {{ item.order_number }}{% endif %}</span>
+        <span>
+            <a class="link" href="{% url 'obligation_detail' item.pk %}">{{ item.object.name }}</a>
+        </span>
+    </div>
+    <div class="source-meta-row">
+        <span>Проектные</span>
+        <span>
+            {% if item.project_works_raw %}
+                {{ item.project_works_raw }}{% if item.project_works_date %} · {{ item.project_works_date|date:"d.m.Y" }}{% endif %}
+            {% elif reread_attempted %}
+                в скане срок не прочитан
+            {% else %}
+                —
+            {% endif %}
+        </span>
+    </div>
+    <div class="source-meta-row">
+        <span>Производственные</span>
+        <span>
+            {% if item.production_works_raw %}
+                {{ item.production_works_raw }}{% if item.production_works_date %} · {{ item.production_works_date|date:"d.m.Y" }}{% endif %}
+            {% elif reread_attempted %}
+                в скане срок не прочитан
+            {% else %}
+                —
+            {% endif %}
+        </span>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
 
 <section class="panel" style="margin-top: 18px;">
     <div class="panel-header">
@@ -365,30 +422,24 @@
         </a>
     </div>
 
-    {% if preservation_tables %}
+    {% if preservation_tables or obligations %}
+    <div class="table-wrap">
+       <table class="preservation-table">
+            <thead>
+                <tr>
+                    <th>№ п/п</th>
+                    <th>Состав (перечень) видов работ</th>
+                    <th>Сроки (периодичность) проведения работ</th>
+                    <th>Примечание</th>
+                    <th>Статус</th>
+                </tr>
+            </thead>
 
-        {% for group in preservation_tables %}
+            <tbody>
+                {% if preservation_tables %}
 
-        {% if group.table_group %}
-        <h3 style="margin: 16px 0 12px; overflow-wrap: anywhere;">
-            {{ group.table_group }}
-        </h3>
-        {% endif %}
-
-        <div class="table-wrap" style="margin-bottom: 16px;">
-            <table class="preservation-table">
-                <thead>
-                    <tr>
-                        <th>№ п/п</th>
-                        <th>Состав (перечень) видов работ</th>
-                        <th>Сроки (периодичность) проведения работ</th>
-                        <th>Примечание</th>
-                        <th>Статус</th>
-                    </tr>
-                </thead>
-
-                <tbody>
-                    {% for item in group.rows %}
+                    {% for group in preservation_tables %}
+                         {% for item in group.rows %}
                     <tr>
                         <td style="text-align: center;">
                             {{ item.row_number|default:forloop.counter }}.
@@ -424,27 +475,10 @@
                         </td>
                     </tr>
                     {% endfor %}
-                </tbody>
-            </table>
-        </div>
+                {% endfor %}
 
-        {% endfor %}
+                {% else %}
 
-    {% elif obligations %}
-
-        <div class="table-wrap">
-            <table class="preservation-table">
-                <thead>
-                    <tr>
-                        <th>№ п/п</th>
-                        <th>Состав (перечень) видов работ</th>
-                        <th>Сроки (периодичность) проведения работ</th>
-                        <th>Примечание</th>
-                        <th>Статус</th>
-                    </tr>
-                </thead>
-
-                <tbody>
                     {% for item in obligations %}
                     <tr>
                         <td>{{ forloop.counter }}.</td>
@@ -462,20 +496,20 @@
                         </td>
                     </tr>
                     {% endfor %}
-                </tbody>
-            </table>
-        </div>
+
+                {% endif %}
+            </tbody>
+        </table>
+    </div>
 
     {% else %}
-
-        <div class="empty-state">
-            {% include "includes/icon.html" with name="obligations" %}
-            <p>
-                Данные о работах пока отсутствуют.
-                Выполните извлечение данных.
-            </p>
-        </div>
-
+    <div class="empty-state">
+        {% include "includes/icon.html" with name="obligations" %}
+        <p>
+            Данные о работах пока отсутствуют.
+            Выполните извлечение данных.
+        </p>
+    </div>
     {% endif %}
 </section>
 
