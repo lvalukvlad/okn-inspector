@@ -502,6 +502,12 @@ class ControlVisit(UUIDModel, TimestampedModel):
         verbose_name="Результат",
     )
     comment = models.TextField(blank=True, verbose_name="Комментарий")
+    attachment = models.FileField(
+        upload_to="control_visits/%Y/%m/",
+        max_length=500,
+        blank=True,
+        verbose_name="Подтверждающий документ",
+    )
 
     class Meta:
         ordering = ["-visited_on", "-created_at"]

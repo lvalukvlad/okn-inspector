@@ -380,7 +380,11 @@ class MapFilterForm(forms.Form):
 
 
 class ControlVisitForm(forms.Form):
-    visited_on = forms.DateField(label="Дата обхода", widget=_DateInput())
+    visited_on = forms.DateField(
+        label="Дата обхода",
+        widget=_DateInput(),
+    )
+
     result = forms.ChoiceField(
         label="Результат",
         choices=[
@@ -389,11 +393,53 @@ class ControlVisitForm(forms.Form):
             ("done", "Выполнено"),
         ],
     )
+
     comment = forms.CharField(
         required=False,
         label="Комментарий",
         widget=forms.Textarea(attrs={"rows": 2}),
     )
+
+    attachment = forms.FileField(
+        required=False,
+        label="Подтверждающий документ",
+        max_length=255,
+        widget=forms.ClearableFileInput(
+            attrs={"accept": ".pdf,.doc,.docx"}
+        ),
+    )
+
+    def clean_attachment(self):
+        file = self.cleaned_data.get("attachment")
+
+        if file:
+            if file.size > 100 * 1024 * 1024:
+                raise forms.ValidationError(
+                    "Размер файла не должен превышать 100 МБ."
+                )
+
+            if not file.name.lower().endswith(
+                (".pdf", ".doc", ".docx")
+            ):
+                raise forms.ValidationError(
+                    "Допустимые форматы: PDF, DOC, DOCX."
+                )
+
+        return file
+
+    def clean(self):
+        cleaned = super().clean()
+
+        if (
+            not cleaned.get("attachment")
+            and "attachment" not in self.errors
+        ):
+            self.add_error(
+                "attachment",
+                "Прикрепите подтверждающий документ.",
+            )
+
+        return cleaned
 
 
 class VoidOrderForm(forms.Form):
