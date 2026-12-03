@@ -12,7 +12,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.views import PasswordChangeView
 from django.core.paginator import Paginator
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import OuterRef, Q, Subquery
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -1109,24 +1109,41 @@ def _signed_user(request):
         return user
     return None
 
+def control_visit_attachment(request, pk):
+    visit = get_object_or_404(ControlVisit, pk=pk)
+
+    if not visit.attachment:
+        raise Http404("Документ отсутствует.")
+
+    try:
+        file = visit.attachment.open("rb")
+    except FileNotFoundError:
+        raise Http404("Файл не найден.")
+
+    return FileResponse(
+        file,
+        as_attachment=True,
+        filename=Path(visit.attachment.name).name,
+    )
 
 def obligation_detail(request, pk):
     obligation = get_object_or_404(
         Obligation.objects.select_related("object", "document"), pk=pk
     )
     form = ObligationEditForm(instance=obligation)
+    visit_form = ControlVisitForm(
+        initial={"visited_on": timezone.localdate()}
+    )
 
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "complete":
-            obligation.status = ObligationStatus.COMPLETED
-            obligation.completed_at = timezone.now()
-            obligation.completed_by = _signed_user(request)
-            obligation.save(
-                update_fields=["status", "completed_at", "completed_by", "updated_at"]
+            messages.error(
+                request,
+                "Для завершения обязательства запишите "
+                "контрольный обход и прикрепите "
+                "подтверждающий документ."
             )
-            sync_staff_notices()
-            messages.success(request, "Обязательство отмечено выполненным.")
             return redirect("obligation_detail", pk=obligation.pk)
         if action == "reopen":
             obligation.status = ObligationStatus.IN_PROGRESS
@@ -1153,30 +1170,51 @@ def obligation_detail(request, pk):
                     messages.success(request, "Изменения сохранены.")
                     return redirect("obligation_detail", pk=saved.pk)
         if action == "visit":
-            visit_form = ControlVisitForm(request.POST)
+            visit_form = ControlVisitForm(
+                request.POST,
+                request.FILES,
+            )
+
             if visit_form.is_valid():
-                visit = ControlVisit.objects.create(
-                    obligation=obligation,
-                    visited_on=visit_form.cleaned_data["visited_on"],
-                    result=visit_form.cleaned_data["result"],
-                    comment=(visit_form.cleaned_data.get("comment") or "").strip(),
-                )
-                if visit.result == VisitResult.DONE:
-                    obligation.status = ObligationStatus.COMPLETED
-                    obligation.completed_at = timezone.now()
-                    obligation.completed_by = _signed_user(request)
-                    obligation.save(
-                        update_fields=[
-                            "status",
-                            "completed_at",
-                            "completed_by",
-                            "updated_at",
-                        ]
+                with transaction.atomic():
+                    visit = ControlVisit.objects.create(
+                        obligation=obligation,
+                        visited_on=visit_form.cleaned_data["visited_on"],
+                        result=visit_form.cleaned_data["result"],
+                        comment=(
+                            visit_form.cleaned_data.get("comment") or ""
+                        ).strip(),
+                        attachment=visit_form.cleaned_data.get("attachment"),
                     )
+
+                    if visit.result == VisitResult.DONE:
+                        obligation.status = ObligationStatus.COMPLETED
+                        obligation.completed_at = timezone.now()
+                        obligation.completed_by = _signed_user(request)
+
+                        obligation.save(
+                            update_fields=[
+                                "status",
+                                "completed_at",
+                                "completed_by",
+                                "updated_at",
+                            ]
+                        )
+
+                if visit.result == VisitResult.DONE:
                     sync_staff_notices()
-                messages.success(request, "Обход записан.")
-                return redirect("obligation_detail", pk=obligation.pk)
-            messages.error(request, "Проверьте дату и результат обхода.")
+                    messages.success(
+                        request,
+                        "Обязательство выполнено. "
+                        "Подтверждающий документ сохранён."
+                    )
+                else:
+                    messages.success(request, "Обход записан.")
+
+                return redirect(
+                    "obligation_detail",
+                    pk=obligation.pk,
+                )
         if action == "void":
             void_form = VoidOrderForm(request.POST)
             if void_form.is_valid() and obligation.legal_status == LegalStatus.ACTIVE:
@@ -1243,7 +1281,7 @@ def obligation_detail(request, pk):
                 )
             ),
             "visits": obligation.visits.all(),
-            "visit_form": ControlVisitForm(initial={"visited_on": timezone.localdate()}),
+            "visit_form": visit_form,
             "void_form": VoidOrderForm(initial={"voided_on": timezone.localdate()}),
         },
     )
