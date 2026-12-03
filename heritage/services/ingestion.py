@@ -276,6 +276,7 @@ def extract_order_preview(document: Document) -> dict:
     return _save_extraction_preview(document, result)
 
 
+
 @transaction.atomic
 def _save_extraction_preview(
     document: Document,

@@ -1835,3 +1835,235 @@ details.chunks summary { color: var(--muted); cursor: pointer; font-size: 12px; 
         width: 100%;
     }
 }
+/* =========================================
+   Загрузка и обработка PDF-документов
+   ========================================= */
+
+.document-upload-panel [hidden] {
+    display: none !important;
+}
+
+.document-upload-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.document-upload-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+}
+
+.document-upload-footer p {
+    margin: 0;
+    font-size: 13px;
+}
+
+.document-upload-footer .button {
+    display: inline-flex;
+    min-width: 150px;
+    flex-shrink: 0;
+}
+
+.document-upload-panel button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.dropzone.has-file {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.dropzone.is-processing {
+    pointer-events: none;
+    opacity: 0.65;
+}
+
+/* Выбранный файл */
+
+.selected-file {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 16px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+
+.selected-file-info {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.selected-file-info .icon {
+    width: 28px;
+    height: 28px;
+    color: var(--accent);
+}
+
+.selected-file-info strong {
+    display: block;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.selected-file-info span {
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    margin-top: 3px;
+}
+
+/* Панель обработки */
+
+.upload-progress {
+    padding: 20px;
+    border: 1px solid var(--accent);
+    border-radius: 12px;
+    background: var(--surface-2);
+}
+
+.upload-progress-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 18px;
+}
+
+.upload-progress-header strong {
+    display: block;
+    color: var(--heading);
+    font-size: 16px;
+}
+
+.upload-progress-header p {
+    margin: 5px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+/* Вращающийся индикатор */
+
+.upload-spinner {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: upload-spin 0.9s linear infinite;
+}
+
+@keyframes upload-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* Полоса прогресса */
+
+#upload-progress-bar {
+    display: block;
+    width: 100%;
+    height: 10px;
+    accent-color: var(--accent);
+    margin-bottom: 20px;
+}
+
+/* Этапы обработки */
+
+.upload-progress-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.upload-step {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 14px;
+}
+
+.upload-step-dot {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    border: 2px solid var(--border);
+    border-radius: 50%;
+}
+
+.upload-step.is-active {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.upload-step.is-active .upload-step-dot {
+    border-color: var(--accent);
+    border-top-color: transparent;
+    animation: upload-spin 0.9s linear infinite;
+}
+
+.upload-step.is-completed {
+    color: var(--ok);
+}
+
+.upload-step.is-completed .upload-step-dot {
+    display: grid;
+    place-items: center;
+    background: var(--ok);
+    border-color: var(--ok);
+    color: var(--surface);
+}
+
+.upload-step.is-completed .upload-step-dot::after {
+    content: "✓";
+    font-size: 12px;
+    font-weight: bold;
+}
+
+.upload-progress-hint {
+    margin: 18px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+/* Адаптация для телефона */
+
+@media (max-width: 700px) {
+
+    .document-upload-footer {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .document-upload-footer .button {
+        width: 100%;
+    }
+
+    .selected-file {
+        flex-wrap: wrap;
+    }
+
+    .upload-progress {
+        padding: 14px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    .upload-spinner,
+    .upload-step.is-active .upload-step-dot {
+        animation: none;
+    }
+}

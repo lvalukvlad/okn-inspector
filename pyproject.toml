@@ -8,6 +8,8 @@ version = "0.1.0"
 description = "AI-сервис анализа охранных обязательств объектов культурного наследия"
 readme = "README.md"
 requires-python = ">=3.10"
+license = {text = "Proprietary"}
+authors = [{name = "Vlad Lukashov"}]
 dependencies = [
     "openai>=1.40",
     "pydantic>=2.7",
@@ -36,6 +38,10 @@ rag = [
 
 [tool.setuptools.packages.find]
 include = ["okn_core*", "heritage*", "config*"]
+
+[project.urls]
+Homepage = "https://github.com/lvalukvlad/okn-inspector"
+Issues = "https://github.com/lvalukvlad/okn-inspector/issues"
 
 [tool.setuptools.package-data]
 okn_core = ["prompts/*.md"]

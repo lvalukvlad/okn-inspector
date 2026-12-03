@@ -58,7 +58,6 @@ from heritage.services.ingestion import (
 )
 from heritage.services.notices import sync_staff_notices
 from heritage.services.object_search import rank_queryset
-from heritage.services.order_text import apply_order_text
 from heritage.services.orders import (
     OrderConflict,
     apply_legal_status,
@@ -262,7 +261,7 @@ def document_list(request):
         document.save()
 
         try:
-            preview = extract_order_preview(document)
+            extract_order_preview(document)
 
         except DocumentReadError as exc:
             messages.error(request, str(exc))
@@ -275,22 +274,46 @@ def document_list(request):
             )
 
         else:
-            if preview.get("found"):
-                messages.success(
-                    request,
-                    "Данные прочитаны из текста приказа. "
-                    "Проверьте сведения перед сохранением."
-                )
-            else:
-                messages.info(
-                    request,
-                    "В тексте документа нет реквизитов и сроков. "
-                    "Заполните сведения вручную."
-                )
+            messages.success(
+                request,
+                "Данные извлечены из документа. "
+                "Проверьте сведения перед сохранением."
+            )
+
+        if request.headers.get(
+            "X-Requested-With"
+        ) == "XMLHttpRequest":
+
+            return JsonResponse({
+                "redirect_url": reverse(
+                    "document_detail",
+                    kwargs={"pk": document.pk},
+                ),
+            })
 
         return redirect(
             "document_detail",
             pk=document.pk,
+        )
+
+    if (
+        request.method == "POST"
+        and request.headers.get(
+            "X-Requested-With"
+        ) == "XMLHttpRequest"
+    ):
+        errors = [
+            str(error)
+            for field_errors in form.errors.values()
+            for error in field_errors
+        ]
+
+        return JsonResponse(
+            {
+                "error": " ".join(errors)
+                or "Не удалось загрузить документ.",
+            },
+            status=400,
         )
 
     documents = Document.objects.prefetch_related("obligations").annotate(
@@ -425,7 +448,6 @@ def _pdf_url(document) -> str:
         return ""
     return reverse("document_file", args=[document.pk])
 
-
 def _group_preservation_tables(rows):
     groups = {}
 
@@ -505,7 +527,6 @@ def _group_preservation_tables(rows):
                 item["note_covered"] = False
 
     return [groups[key] for key in sorted(groups)]
-
 
 def document_detail(request, pk):
     document = get_object_or_404(Document, pk=pk)
@@ -638,7 +659,7 @@ def document_detail(request, pk):
                 )
 
             try:
-                preview = extract_order_preview(document)
+                extract_order_preview(document)
 
             except DocumentReadError as exc:
                 messages.error(request, str(exc))
@@ -655,58 +676,16 @@ def document_detail(request, pk):
                 )
 
             else:
-                if preview.get("found"):
-                    messages.success(
-                        request,
-                        "Данные прочитаны из текста приказа. "
-                        "Проверьте сведения перед сохранением."
-                    )
-                else:
-                    messages.info(
-                        request,
-                        "В тексте документа нет реквизитов и сроков. "
-                        "Заполните сведения вручную."
-                    )
+                messages.success(
+                    request,
+                    "Данные извлечены из документа. "
+                    "Проверьте сведения перед сохранением."
+                )
 
             return redirect(
                 "document_detail",
                 pk=document.pk,
             )
-
-        elif action == "reread_deadlines":
-            pending = [
-                item
-                for item in document.obligations.all()
-                if not (item.project_works_raw or "").strip()
-                or not (item.production_works_raw or "").strip()
-            ]
-            if not pending:
-                messages.info(request, "Сроки работ уже заполнены.")
-                return redirect("document_detail", pk=document.pk)
-            filled = 0
-            for obligation in pending:
-                before = (
-                    (obligation.project_works_raw or "").strip(),
-                    (obligation.production_works_raw or "").strip(),
-                )
-                apply_order_text(obligation, ocr=True)
-                obligation.refresh_from_db()
-                after = (
-                    (obligation.project_works_raw or "").strip(),
-                    (obligation.production_works_raw or "").strip(),
-                )
-                if after != before and any(after):
-                    filled += 1
-            if filled:
-                sync_staff_notices()
-                messages.success(
-                    request,
-                    "Сроки прочитаны из приказа. Проверьте формулировки.",
-                )
-            else:
-                messages.info(request, "В скане срок не прочитан.")
-            url = reverse("document_detail", args=[document.pk])
-            return redirect(f"{url}?reread=1")
 
         elif action == "reindex":
 
@@ -776,38 +755,29 @@ def document_detail(request, pk):
         == extraction_preview.get("condition_details")
         else []
     )
-    needs_deadline_reread = any(
-        not (item.project_works_raw or "").strip()
-        or not (item.production_works_raw or "").strip()
-        for item in obligations
-    )
     return render(
-        request,
+         request,
         "heritage/document_detail.html",
         {
             "document": document,
             "pdf_url": _pdf_url(document),
             "obligations": obligations,
             "is_saved": is_saved,
-            "needs_deadline_reread": needs_deadline_reread,
-            "reread_attempted": request.GET.get("reread") == "1",
             "extracted_obligations": (
                 document.metadata or {}
             ).get("extracted_obligations", []),
             "preservation_tables": _group_preservation_tables(
-            (document.metadata or {}).get(
-           "extracted_obligations", []
-             )
-        ),
-
-
+                (document.metadata or {}).get(
+                    "extracted_obligations", []
+                )
+            ),
             "order_form": order_form,
             "level_source_pages": level_source_pages,
             "details_source_pages": details_source_pages,
             "order_match": order_match,
             "revocation": revocation,
             "read_error": read_error,
-             "revoked_orders": revoked_orders,
+            "revoked_orders": revoked_orders,
         },
     )
 
@@ -1267,11 +1237,11 @@ def obligation_detail(request, pk):
             "extracted_obligations": (
                 obligation.document.metadata or {}
             ).get("extracted_obligations", []),
-            "preservation_tables": _group_preservation_tables(
-            (obligation.document.metadata or {}).get(
-                "extracted_obligations", []
-            )
-        ),
+              "preservation_tables": _group_preservation_tables(
+                (obligation.document.metadata or {}).get(
+                    "extracted_obligations", []
+                )
+            ),
             "visits": obligation.visits.all(),
             "visit_form": ControlVisitForm(initial={"visited_on": timezone.localdate()}),
             "void_form": VoidOrderForm(initial={"voided_on": timezone.localdate()}),
