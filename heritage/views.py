@@ -56,7 +56,6 @@ from heritage.services.ingestion import (
 )
 from heritage.services.notices import sync_staff_notices
 from heritage.services.object_search import rank_queryset
-from heritage.services.order_text import apply_order_text
 from heritage.services.orders import (
     OrderConflict,
     apply_legal_status,
@@ -259,7 +258,7 @@ def document_list(request):
         document.save()
 
         try:
-            preview = extract_order_preview(document)
+            extract_order_preview(document)
 
         except DocumentReadError as exc:
             messages.error(request, str(exc))
@@ -272,18 +271,11 @@ def document_list(request):
             )
 
         else:
-            if preview.get("found"):
-                messages.success(
-                    request,
-                    "Данные прочитаны из текста приказа. "
-                    "Проверьте сведения перед сохранением."
-                )
-            else:
-                messages.info(
-                    request,
-                    "В тексте документа нет реквизитов и сроков. "
-                    "Заполните сведения вручную."
-                )
+            messages.success(
+                request,
+                "Данные извлечены из документа. "
+                "Проверьте сведения перед сохранением."
+            )
 
         return redirect(
             "document_detail",
@@ -422,6 +414,64 @@ def _pdf_url(document) -> str:
         return ""
     return reverse("document_file", args=[document.pk])
 
+def _group_preservation_tables(rows):
+    groups = {}
+
+    for item in rows:
+        item = item.copy()
+        table_id = item.get("table_id") or 1
+
+        if table_id not in groups:
+            groups[table_id] = {
+                "table_id": table_id,
+                "table_group": item.get("table_group"),
+                "rows": [],
+            }
+
+        groups[table_id]["rows"].append(item)
+
+    for group in groups.values():
+        group_rows = group["rows"]
+
+        group_rows.sort(
+            key=lambda item: (
+                item.get("row_number") is None,
+                item.get("row_number") or 0,
+            )
+        )
+
+        # Проверяем корректность объединённых ячеек.
+        covered = 0
+        valid = True
+
+        for index, item in enumerate(group_rows):
+            span = item.get("note_rowspan") or 1
+
+            if covered > 0:
+                if not item.get("note_covered") or span != 1:
+                    valid = False
+                    break
+
+                covered -= 1
+
+            else:
+                if item.get("note_covered"):
+                    valid = False
+                    break
+
+                if span > len(group_rows) - index:
+                    valid = False
+                    break
+
+                covered = span - 1
+
+        # Если структура нарушена, отключаем объединение.
+        if not valid:
+            for item in group_rows:
+                item["note_rowspan"] = 1
+                item["note_covered"] = False
+
+    return [groups[key] for key in sorted(groups)]
 
 def document_detail(request, pk):
     document = get_object_or_404(Document, pk=pk)
@@ -554,7 +604,7 @@ def document_detail(request, pk):
                 )
 
             try:
-                preview = extract_order_preview(document)
+                extract_order_preview(document)
 
             except DocumentReadError as exc:
                 messages.error(request, str(exc))
@@ -571,58 +621,16 @@ def document_detail(request, pk):
                 )
 
             else:
-                if preview.get("found"):
-                    messages.success(
-                        request,
-                        "Данные прочитаны из текста приказа. "
-                        "Проверьте сведения перед сохранением."
-                    )
-                else:
-                    messages.info(
-                        request,
-                        "В тексте документа нет реквизитов и сроков. "
-                        "Заполните сведения вручную."
-                    )
+                messages.success(
+                    request,
+                    "Данные извлечены из документа. "
+                    "Проверьте сведения перед сохранением."
+                )
 
             return redirect(
                 "document_detail",
                 pk=document.pk,
             )
-
-        elif action == "reread_deadlines":
-            pending = [
-                item
-                for item in document.obligations.all()
-                if not (item.project_works_raw or "").strip()
-                or not (item.production_works_raw or "").strip()
-            ]
-            if not pending:
-                messages.info(request, "Сроки работ уже заполнены.")
-                return redirect("document_detail", pk=document.pk)
-            filled = 0
-            for obligation in pending:
-                before = (
-                    (obligation.project_works_raw or "").strip(),
-                    (obligation.production_works_raw or "").strip(),
-                )
-                apply_order_text(obligation, ocr=True)
-                obligation.refresh_from_db()
-                after = (
-                    (obligation.project_works_raw or "").strip(),
-                    (obligation.production_works_raw or "").strip(),
-                )
-                if after != before and any(after):
-                    filled += 1
-            if filled:
-                sync_staff_notices()
-                messages.success(
-                    request,
-                    "Сроки прочитаны из приказа. Проверьте формулировки.",
-                )
-            else:
-                messages.info(request, "В скане срок не прочитан.")
-            url = reverse("document_detail", args=[document.pk])
-            return redirect(f"{url}?reread=1")
 
         elif action == "reindex":
 
@@ -692,11 +700,6 @@ def document_detail(request, pk):
         == extraction_preview.get("condition_details")
         else []
     )
-    needs_deadline_reread = any(
-        not (item.project_works_raw or "").strip()
-        or not (item.production_works_raw or "").strip()
-        for item in obligations
-    )
     return render(
         request,
         "heritage/document_detail.html",
@@ -705,11 +708,12 @@ def document_detail(request, pk):
             "pdf_url": _pdf_url(document),
             "obligations": obligations,
             "is_saved": is_saved,
-            "needs_deadline_reread": needs_deadline_reread,
-            "reread_attempted": request.GET.get("reread") == "1",
             "extracted_obligations": (
                 document.metadata or {}
             ).get("extracted_obligations", []),
+            "preservation_tables": _group_preservation_tables(
+                metadata.get("extracted_obligations", [])
+            ),
 
             "order_form": order_form,
             "level_source_pages": level_source_pages,
@@ -1177,6 +1181,11 @@ def obligation_detail(request, pk):
             "extracted_obligations": (
                 obligation.document.metadata or {}
             ).get("extracted_obligations", []),
+            "preservation_tables": _group_preservation_tables(
+                (obligation.document.metadata or {}).get(
+                    "extracted_obligations", []
+                )
+            ),
             "visits": obligation.visits.all(),
             "visit_form": ControlVisitForm(initial={"visited_on": timezone.localdate()}),
             "void_form": VoidOrderForm(initial={"voided_on": timezone.localdate()}),
