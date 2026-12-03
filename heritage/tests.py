@@ -416,69 +416,6 @@ class DocumentViewTests(BaseViewTest):
         self.assertEqual(response.status_code, 302)
         mock_extract.assert_not_called()
 
-    @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-    @patch("heritage.services.order_text.ocr_until_works")
-    @patch("heritage.services.ingestion.get_llm_client")
-    def test_reread_deadlines_uses_local_ocr_not_cloud(self, mock_llm, mock_ocr):
-        from django.core.files import File
-        from reportlab.pdfgen import canvas
-
-        mock_ocr.return_value = (
-            "проектные работы 2026-2027 производственные работы 2028"
-        )
-        folder = Path(tempfile.mkdtemp())
-        path = folder / "scan.pdf"
-        sheet = canvas.Canvas(str(path))
-        sheet.drawString(40, 800, "scan")
-        sheet.save()
-        document = Document.objects.create(doc_id="scan-1", filename="scan.pdf")
-        with path.open("rb") as handle:
-            document.file.save("scan.pdf", File(handle), save=True)
-        obligation = Obligation.objects.create(
-            object=self.heritage_object,
-            document=document,
-            requirement_type="ремонт",
-            issued_date=date(2026, 1, 15),
-            status=ObligationStatus.IN_PROGRESS,
-        )
-        response = self.client.post(
-            reverse("document_detail", args=[document.pk]),
-            {"action": "reread_deadlines"},
-        )
-        self.assertRedirects(
-            response,
-            reverse("document_detail", args=[document.pk]) + "?reread=1",
-            fetch_redirect_response=False,
-        )
-        obligation.refresh_from_db()
-        self.assertEqual(obligation.project_works_raw, "2026-2027")
-        self.assertEqual(obligation.project_works_date, date(2027, 12, 31))
-        self.assertEqual(obligation.production_works_raw, "2028")
-        self.assertEqual(obligation.production_works_date, date(2028, 12, 31))
-        mock_ocr.assert_called_once()
-        mock_llm.assert_not_called()
-        page = self.client.get(response["Location"])
-        self.assertContains(page, "2026-2027")
-        self.assertContains(page, "31.12.2027")
-        self.assertContains(page, "2028")
-        self.assertNotContains(page, "Дочитать сроки")
-
-    @patch("heritage.services.order_text.ocr_until_works", return_value="")
-    def test_reread_deadlines_reports_unread_scan(self, mock_ocr):
-        self.obligation.project_works_raw = ""
-        self.obligation.production_works_raw = ""
-        self.obligation.save(update_fields=["project_works_raw", "production_works_raw"])
-        response = self.client.post(
-            reverse("document_detail", args=[self.document.pk]),
-            {"action": "reread_deadlines"},
-            follow=True,
-        )
-        self.assertContains(response, "в скане срок не прочитан")
-        self.assertContains(response, "Дочитать сроки")
-        mock_ocr.assert_not_called()
-        self.obligation.refresh_from_db()
-        self.assertEqual(self.obligation.project_works_raw, "")
-
     @patch("heritage.views.ingest_document")
     def test_reindex_does_not_extract(self, mock_ingest):
         mock_ingest.return_value = SimpleNamespace(chunks=7, obligations=0)
@@ -764,55 +701,6 @@ class DocumentViewTests(BaseViewTest):
                 )
 
                 mock_extract.assert_called_once()
-
-    @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
-    def test_extract_reads_the_text_layer_without_cloud(self):
-        from django.core.files import File
-        from reportlab.pdfbase import pdfmetrics
-        from reportlab.pdfbase.ttfonts import TTFont
-        from reportlab.pdfgen import canvas
-
-        from heritage.services.ingestion import extract_order_preview
-
-        folder = Path(tempfile.mkdtemp())
-        path = folder / "proba.pdf"
-        pdfmetrics.registerFont(
-            TTFont("DejaVu", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
-        )
-        sheet = canvas.Canvas(str(path))
-        sheet.setFont("DejaVu", 11)
-        lines = [
-            "531510269760006 (регистрационный номер объекта)",
-            "Приказ от 01.06.2026 №9001",
-            "объекта культурного наследия регионального значения (памятника) «Пробный дом»",
-            "по адресу (местонахождение): Новгородская область, "
-            "Великий Новгород, Тестовая ул., д. 1",
-            "2. Проектные работы по сохранению 2026-2027",
-            "3. Производственные работы по сохранению 2028",
-        ]
-        y = 800
-        for line in lines:
-            sheet.drawString(40, y, line)
-            y -= 18
-        sheet.save()
-        document = Document.objects.create(doc_id="proba-9001", filename="proba.pdf")
-        with path.open("rb") as handle:
-            document.file.save("proba.pdf", File(handle), save=True)
-        preview = extract_order_preview(document)
-        self.assertTrue(preview["found"])
-        self.assertEqual(preview["object_name"], "Пробный дом")
-        self.assertEqual(preview["order_number"], "9001")
-        self.assertEqual(preview["kind"], "памятник")
-        self.assertEqual(preview["category"], "региональное")
-        self.assertEqual(preview["issued_date"], "2026-06-01")
-        self.assertEqual(preview["registration_number"], "531510269760006")
-        self.assertEqual(preview["project_works_raw"], "2026-2027")
-        self.assertEqual(preview["production_works_raw"], "2028")
-        self.assertIn("Тестовая ул.", preview["address"])
-        response = self.client.get(reverse("document_detail", args=[document.pk]))
-        self.assertNotContains(response, "Не удалось прочитать документ")
-        self.assertNotContains(response, "Поиск по тексту приказов")
-        self.assertContains(response, "Пробный дом")
 
 
     @override_settings(MEDIA_ROOT=tempfile.mkdtemp())

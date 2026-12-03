@@ -354,14 +354,6 @@
         <div>
             <h2>Сроки проектных и производственных работ</h2>
         </div>
-        {% if needs_deadline_reread %}
-        <form method="post">
-            {% csrf_token %}
-            <button class="button" type="submit" name="action" value="reread_deadlines">
-                Дочитать сроки
-            </button>
-        </form>
-        {% endif %}
     </div>
     {% for item in obligations %}
     <div class="source-meta-row">
@@ -375,8 +367,6 @@
         <span>
             {% if item.project_works_raw %}
                 {{ item.project_works_raw }}{% if item.project_works_date %} · {{ item.project_works_date|date:"d.m.Y" }}{% endif %}
-            {% elif reread_attempted %}
-                в скане срок не прочитан
             {% else %}
                 —
             {% endif %}
@@ -387,8 +377,6 @@
         <span>
             {% if item.production_works_raw %}
                 {{ item.production_works_raw }}{% if item.production_works_date %} · {{ item.production_works_date|date:"d.m.Y" }}{% endif %}
-            {% elif reread_attempted %}
-                в скане срок не прочитан
             {% else %}
                 —
             {% endif %}
@@ -422,23 +410,30 @@
         </a>
     </div>
 
-    {% if extracted_obligations or obligations %}
-    <div class="table-wrap">
-        <table class="preservation-table js-col-sort">
-            <thead>
-                <tr>
-                    <th>№ п/п</th>
-                    <th>Состав (перечень) видов работ</th>
-                    <th>Сроки (периодичность) проведения работ</th>
-                    <th>Примечание</th>
-                    <th>Статус</th>
-                </tr>
-            </thead>
+    {% if preservation_tables %}
 
-            <tbody>
-                {% if extracted_obligations %}
+        {% for group in preservation_tables %}
 
-                    {% for item in extracted_obligations %}
+        {% if group.table_group %}
+        <h3 style="margin: 16px 0 12px; overflow-wrap: anywhere;">
+            {{ group.table_group }}
+        </h3>
+        {% endif %}
+
+        <div class="table-wrap" style="margin-bottom: 16px;">
+            <table class="preservation-table">
+                <thead>
+                    <tr>
+                        <th>№ п/п</th>
+                        <th>Состав (перечень) видов работ</th>
+                        <th>Сроки (периодичность) проведения работ</th>
+                        <th>Примечание</th>
+                        <th>Статус</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for item in group.rows %}
                     <tr>
                         <td style="text-align: center;">
                             {{ item.row_number|default:forloop.counter }}.
@@ -474,9 +469,27 @@
                         </td>
                     </tr>
                     {% endfor %}
+                </tbody>
+            </table>
+        </div>
 
-                {% else %}
+        {% endfor %}
 
+    {% elif obligations %}
+
+        <div class="table-wrap">
+            <table class="preservation-table">
+                <thead>
+                    <tr>
+                        <th>№ п/п</th>
+                        <th>Состав (перечень) видов работ</th>
+                        <th>Сроки (периодичность) проведения работ</th>
+                        <th>Примечание</th>
+                        <th>Статус</th>
+                    </tr>
+                </thead>
+
+                <tbody>
                     {% for item in obligations %}
                     <tr>
                         <td>{{ forloop.counter }}.</td>
@@ -494,20 +507,20 @@
                         </td>
                     </tr>
                     {% endfor %}
-
-                {% endif %}
-            </tbody>
-        </table>
-    </div>
+                </tbody>
+            </table>
+        </div>
 
     {% else %}
-    <div class="empty-state">
-        {% include "includes/icon.html" with name="obligations" %}
-        <p>
-            Данные о работах пока отсутствуют.
-            Выполните извлечение данных.
-        </p>
-    </div>
+
+        <div class="empty-state">
+            {% include "includes/icon.html" with name="obligations" %}
+            <p>
+                Данные о работах пока отсутствуют.
+                Выполните извлечение данных.
+            </p>
+        </div>
+
     {% endif %}
 </section>
 

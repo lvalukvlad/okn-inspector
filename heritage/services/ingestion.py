@@ -26,7 +26,6 @@ from heritage.services.orders import (
 from heritage.services.runtime import get_llm_client, get_settings, get_vector_store
 from okn_core.chunking import chunk_document, split_pages
 from okn_core.config import PROJECT_ROOT
-from okn_core.errors import DocumentReadError
 from okn_core.extraction import ExtractionService
 from okn_core.io import read_document
 from okn_core.schemas import ExtractionResult
@@ -250,25 +249,18 @@ def preview_from_order_text(text: str, filename: str = "") -> dict:
 
 
 def extract_order_preview(document: Document) -> dict:
-    """Заполнить карточку из текста приказа, без вызова модели."""
+    """Извлечь данные без создания объектов и обязательств."""
 
     path = _document_path(document)
-    text = _order_text(path)
-    if not text.strip():
-        raise DocumentReadError(
-            "Скан не удалось распознать. Заполните сведения вручную."
-        )
-    preview = preview_from_order_text(
+    text = read_document(path)
+
+    result = ExtractionService(get_llm_client()).extract(
         text,
-        document.filename or path.name,
+        document_id=document.doc_id,
+        cache=False,
     )
-    metadata = dict(document.metadata or {})
-    metadata["extraction_preview"] = {
-        key: value for key, value in preview.items() if key != "found"
-    }
-    document.metadata = metadata
-    document.save(update_fields=["metadata", "updated_at"])
-    return preview
+
+    return _save_extraction_preview(document, result)
 
 
 @transaction.atomic
