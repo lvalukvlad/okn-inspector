@@ -24,6 +24,11 @@ urlpatterns = [
     path("objects/<uuid:pk>/", views.object_detail, name="object_detail"),
     path("obligations/", views.obligation_list, name="obligation_list"),
     path("obligations/<uuid:pk>/", views.obligation_detail, name="obligation_detail"),
+    path(
+        "control-visits/<uuid:pk>/attachment/",
+        views.control_visit_attachment,
+        name="control_visit_attachment",
+    ),
     path("chat/", views.rag_chat, name="rag_chat"),
     path("summaries/", views.summary_list, name="summary_list"),
     path("summaries/from-filter/", views.summary_from_filter, name="summary_from_filter"),

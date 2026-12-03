@@ -106,10 +106,6 @@
             <button class="button button-primary" type="submit" name="action" value="reopen">
                 {% include "includes/icon.html" with name="refresh" %}Вернуть в работу
             </button>
-            {% else %}
-            <button class="button button-primary" type="submit" name="action" value="complete">
-                {% include "includes/icon.html" with name="check" %}Выполнено
-            </button>
             {% endif %}
             <button class="button" type="submit" name="action" value="save">Сохранить</button>
         </div>
@@ -194,24 +190,98 @@
             <p>После выхода на объект запишите, ведутся ли работы. «Выполнено» снимает срок с контроля и не меняет юридическую силу приказа.</p>
         </div>
     </div>
-    <form method="post" class="form-grid">
+    <form method="post" id="control-visit-form" class="form-grid" enctype="multipart/form-data">
         {% csrf_token %}
-        <label class="field"><span>Дата обхода</span>{{ visit_form.visited_on }}</label>
-        <label class="field"><span>Результат</span>{{ visit_form.result }}</label>
-        <label class="field full"><span>Комментарий</span>{{ visit_form.comment }}</label>
+
+        <label class="field">
+            <span>Дата обхода</span>
+            {{ visit_form.visited_on }}
+        </label>
+
+        <label class="field">
+            <span>Результат</span>
+            {{ visit_form.result }}
+        </label>
+
+        <label class="field full">
+            <span>Комментарий</span>
+            {{ visit_form.comment }}
+        </label>
+
+        <div class="field full">
+            <span>Подтверждающий документ</span>
+
+            <div class="attachment-upload">
+                {{ visit_form.attachment }}
+
+                <label for="id_attachment" class="attachment-button">
+                    {% include "includes/icon.html" with name="upload" %}
+                    Загрузить файл
+                </label>
+
+                <span id="attachment-filename" class="muted">
+                    Файл не выбран
+                </span>
+            </div>
+
+            <div id="attachment-error"
+                class="attachment-error"
+                role="alert"
+                {% if not visit_form.attachment.errors %}hidden{% endif %}>
+                {% for error in visit_form.attachment.errors %}
+                    {{ error }}
+                {% endfor %}
+            </div>
+
+            <small class="muted">
+                PDF, DOC, DOCX — до 100 МБ.
+                Прикрепление документа обязательно.
+            </small>
+        </div>
+
+        {% if visit_form.errors %}
+        <div class="form-error full">
+            {{ visit_form.visited_on.errors }}
+            {{ visit_form.result.errors }}
+            {{ visit_form.comment.errors }}
+            {{ visit_form.non_field_errors }}
+        </div>
+        {% endif %}
+
         <div class="actions full">
-            <button class="button button-primary" type="submit" name="action" value="visit">Записать обход</button>
+            <button class="button button-primary"
+                    type="submit"
+                    name="action"
+                    value="visit">
+                Записать обход
+            </button>
         </div>
     </form>
     {% if visits %}
-    <div class="stack" style="gap: 8px; margin-top: 12px;">
+    <div class="visit-history">
+        <h3>История контрольных обходов</h3>
+
         {% for visit in visits %}
-        <div class="doc-row">
-            <span class="badge outline">{{ visit.visited_on|date:"d.m.Y" }}</span>
-            <span class="doc-row-main">
-                <strong>{{ visit.get_result_display }}</strong>
-                <span>{{ visit.comment|default:"без комментария" }}</span>
-            </span>
+        <div class="visit-card">
+            <div class="visit-header">
+                <span class="badge outline">
+                    {{ visit.visited_on|date:"d.m.Y" }}
+                </span>
+
+                <span class="visit-result visit-result-{{ visit.result }}">
+                    {{ visit.get_result_display }}
+                </span>
+
+                {% if visit.attachment %}
+                <a href="{% url 'control_visit_attachment' visit.pk %}"
+                class="visit-attachment">
+                    {% include "includes/icon.html" with name="download" %}
+                    Документ
+                </a>
+                {% endif %}
+            </div>
+
+            <div class="visit-comment">{% if visit.comment %}{{ visit.comment }}{% else %}<span class="muted">Без комментария</span>{% endif %}</div>
         </div>
         {% endfor %}
     </div>
@@ -253,4 +323,52 @@
     </form>
 </section>
 {% endif %}
+<script>
+    const visitForm = document.getElementById("control-visit-form");
+    const attachmentInput = document.getElementById("id_attachment");
+    const attachmentFilename = document.getElementById("attachment-filename");
+    const attachmentError = document.getElementById("attachment-error");
+    const attachmentUpload = document.querySelector(".attachment-upload");
+
+    function showAttachmentError(message) {
+        attachmentError.textContent = message;
+        attachmentError.hidden = false;
+        attachmentUpload.classList.add("has-error");
+        attachmentInput.setAttribute("aria-invalid", "true");
+    }
+
+    function clearAttachmentError() {
+        attachmentError.textContent = "";
+        attachmentError.hidden = true;
+        attachmentUpload.classList.remove("has-error");
+        attachmentInput.removeAttribute("aria-invalid");
+    }
+
+    attachmentInput.addEventListener("change", function () {
+        attachmentFilename.textContent = this.files.length
+            ? this.files[0].name
+            : "Файл не выбран";
+
+        clearAttachmentError();
+    });
+
+    visitForm.addEventListener("submit", function (event) {
+        if (attachmentInput.files.length === 0) {
+            event.preventDefault();
+
+            showAttachmentError(
+                "Прикрепите подтверждающий документ."
+            );
+
+            attachmentInput.focus({ preventScroll: true });
+        }
+    });
+
+    if (!attachmentError.hidden) {
+        attachmentUpload.classList.add("has-error");
+        attachmentUpload.scrollIntoView({
+            block: "center"
+        });
+    }
+</script>
 {% endblock %}
