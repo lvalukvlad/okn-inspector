@@ -941,26 +941,67 @@ class PriorityTests(BaseViewTest):
             "Закрываемый",
             self.today + timedelta(days=2),
         )
-        response = self.client.post(
-            reverse("obligation_detail", args=[target.pk]),
-            {"action": "complete"},
-        )
-        self.assertEqual(response.status_code, 302)
-        target.refresh_from_db()
-        self.assertEqual(target.status, ObligationStatus.COMPLETED)
-        self.assertIsNotNone(target.completed_at)
-        self.assertEqual(target.completed_by, self.user)
 
-        response = self.client.get(reverse("obligation_list"), {"status": "in_progress"})
-        names = [item.object.name for item in response.context["page"].object_list]
+        with tempfile.TemporaryDirectory() as folder:
+            with override_settings(MEDIA_ROOT=folder):
+                upload = SimpleUploadedFile(
+                    "confirmation.pdf",
+                    b"%PDF-1.4\n%%EOF",
+                    content_type="application/pdf",
+                )
+
+                response = self.client.post(
+                    reverse("obligation_detail", args=[target.pk]),
+                    {
+                        "action": "visit",
+                        "visited_on": self.today.isoformat(),
+                        "result": "done",
+                        "comment": "Работы выполнены",
+                        "attachment": upload,
+                    },
+                )
+
+                self.assertEqual(response.status_code, 302)
+                target.refresh_from_db()
+
+                self.assertEqual(
+                    target.status,
+                    ObligationStatus.COMPLETED,
+                )
+                self.assertIsNotNone(target.completed_at)
+                self.assertEqual(target.completed_by, self.user)
+
+                visit = target.visits.get()
+                self.assertTrue(visit.attachment)
+                self.assertTrue(
+                    visit.attachment.storage.exists(
+                        visit.attachment.name
+                    )
+                )
+
+        response = self.client.get(
+            reverse("obligation_list"),
+            {"status": "in_progress"},
+        )
+        names = [
+            item.object.name
+            for item in response.context["page"].object_list
+        ]
         self.assertNotIn("Закрываемый", names)
-        response = self.client.get(reverse("obligation_list"), {"status": "completed"})
+
+        response = self.client.get(
+            reverse("obligation_list"),
+            {"status": "completed"},
+        )
         completed_names = [
-            item.object.name for item in response.context["page"].object_list
+            item.object.name
+            for item in response.context["page"].object_list
         ]
         self.assertIn("Закрываемый", completed_names)
+
         response = self.client.post(
-            reverse("obligation_detail", args=[target.pk]), {"action": "reopen"}
+            reverse("obligation_detail", args=[target.pk]),
+            {"action": "reopen"},
         )
         self.assertEqual(response.status_code, 302)
         target.refresh_from_db()
@@ -1680,29 +1721,64 @@ class CustomerRuleTests(BaseViewTest):
         self.obligation.status = ObligationStatus.IN_PROGRESS
         self.obligation.legal_status = LegalStatus.ACTIVE
         self.obligation.save()
+
         sync_staff_notices(self.today)
-        response = self.client.post(
-            reverse("obligation_detail", args=[self.obligation.pk]),
-            {
-                "action": "visit",
-                "visited_on": self.today.isoformat(),
-                "result": "done",
-                "comment": "Кровля отремонтирована",
-            },
-        )
-        self.assertEqual(response.status_code, 302)
-        self.obligation.refresh_from_db()
-        self.assertEqual(self.obligation.status, ObligationStatus.COMPLETED)
-        self.assertEqual(self.obligation.legal_status, LegalStatus.ACTIVE)
-        self.assertEqual(self.obligation.visits.count(), 1)
+
+        with tempfile.TemporaryDirectory() as folder:
+            with override_settings(MEDIA_ROOT=folder):
+                upload = SimpleUploadedFile(
+                    "confirmation.pdf",
+                    b"%PDF-1.4\n%%EOF",
+                    content_type="application/pdf",
+                )
+
+                response = self.client.post(
+                    reverse("obligation_detail", args=[self.obligation.pk]),
+                    {
+                        "action": "visit",
+                        "visited_on": self.today.isoformat(),
+                        "result": "done",
+                        "comment": "Кровля отремонтирована",
+                        "attachment": upload,
+                    },
+                )
+
+                self.assertEqual(response.status_code, 302)
+                self.obligation.refresh_from_db()
+
+                self.assertEqual(
+                    self.obligation.status,
+                    ObligationStatus.COMPLETED,
+                )
+                self.assertEqual(
+                    self.obligation.legal_status,
+                    LegalStatus.ACTIVE,
+                )
+                self.assertEqual(self.obligation.visits.count(), 1)
+
+                visit = self.obligation.visits.get()
+                self.assertTrue(visit.attachment)
+
+                with visit.attachment.open("rb") as saved_file:
+                    self.assertEqual(
+                        saved_file.read(),
+                        b"%PDF-1.4\n%%EOF",
+                    )
+
         sync_staff_notices(self.today)
+
         self.assertFalse(
-            StaffNotice.objects.filter(obligation=self.obligation, active=True).exists()
+            StaffNotice.objects.filter(
+                obligation=self.obligation,
+                active=True,
+            ).exists()
         )
+
         names = [
             item.object.name
             for item in self.client.get(
-                reverse("obligation_list"), {"status": "in_progress"}
+                reverse("obligation_list"),
+                {"status": "in_progress"},
             ).context["page"].object_list
         ]
         self.assertNotIn("Церковь Спаса", names)
