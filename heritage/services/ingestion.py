@@ -26,6 +26,7 @@ from heritage.services.orders import (
 from heritage.services.runtime import get_llm_client, get_settings, get_vector_store
 from okn_core.chunking import chunk_document, split_pages
 from okn_core.config import PROJECT_ROOT
+from okn_core.errors import DocumentReadError
 from okn_core.extraction import ExtractionService
 from okn_core.io import read_document
 from okn_core.schemas import ExtractionResult
@@ -249,18 +250,31 @@ def preview_from_order_text(text: str, filename: str = "") -> dict:
 
 
 def extract_order_preview(document: Document) -> dict:
-    """Извлечь данные без создания объектов и обязательств."""
+    """Извлечь сведения из документа через OCR и ИИ
+    без создания объектов и обязательств.
+    """
 
     path = _document_path(document)
+
+    # Читаем документ с использованием OCR.
     text = read_document(path)
 
+    if not text or not text.strip():
+        raise DocumentReadError(
+            "Скан не удалось распознать. "
+            "Повторите попытку или заполните сведения вручную."
+        )
+
+    # Извлекаем структурированные сведения через DeepSeek.
     result = ExtractionService(get_llm_client()).extract(
         text,
         document_id=document.doc_id,
         cache=False,
     )
 
+    # Сохраняем результаты предварительного извлечения.
     return _save_extraction_preview(document, result)
+
 
 
 @transaction.atomic

@@ -322,19 +322,21 @@ def _ocr_page(path: Path, page: int, binary: str, env: dict[str, str], folder: P
         if rendered.returncode != 0 or not image.exists():
             return ""
         result = subprocess.run(
-            [binary, str(image), "stdout", "-l", "rus", "--psm", "6"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=40,
-            env=env,
-        )
+        [binary, str(image), "stdout", "-l", "rus", "--psm", "6"],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=40,
+        env=env,
+    )
     except (OSError, subprocess.TimeoutExpired):
         logger.info("Не удалось распознать страницу %s файла %s", page, path.name)
         return ""
     finally:
         image.unlink(missing_ok=True)
-    return result.stdout if result.returncode == 0 else ""
+    return (result.stdout or "") if result.returncode == 0 else ""
 
 
 def ocr_until_works(

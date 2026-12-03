@@ -44,49 +44,357 @@
         });
     }
 
-    // Загрузка файлов
+    // Загрузка и обработка PDF-документов
     document.querySelectorAll("[data-dropzone]").forEach(function (zone) {
+
         const input = zone.querySelector('input[type="file"]');
+        const form = zone.closest("form");
 
-        if (!input) return;
+        if (!input || !form) return;
 
+        const selectedFile = form.querySelector("#selected-file");
+        const fileName = form.querySelector("#selected-file-name");
+        const fileSize = form.querySelector("#selected-file-size");
+        const removeButton = form.querySelector("#remove-selected-file");
+        const submitButton = form.querySelector("#upload-submit");
+        const errorBox = form.querySelector("#upload-error");
+
+        const progressBox = form.querySelector("#upload-progress");
+        const progressBar = form.querySelector("#upload-progress-bar");
+
+        const statusTitle = form.querySelector("#upload-status-title");
+        const statusDescription = form.querySelector(
+            "#upload-status-description"
+        );
+
+        const stepOne = form.querySelector("#upload-step-one");
+        const stepTwo = form.querySelector("#upload-step-two");
+        const stepThree = form.querySelector("#upload-step-three");
+
+        const label = zone.querySelector("[data-file-name]");
+
+        if (!submitButton || !progressBox) return;
+
+        const defaultLabel = label.textContent.trim();
+        const defaultButton = submitButton.innerHTML;
+
+        const MAX_SIZE = 100 * 1024 * 1024;
+
+        let isProcessing = false;
+
+        submitButton.disabled = true;
+
+        function showError(message) {
+            errorBox.textContent = message;
+            errorBox.hidden = false;
+        }
+
+        function clearError() {
+            errorBox.textContent = "";
+            errorBox.hidden = true;
+        }
+
+        function resetFile() {
+            input.value = "";
+            selectedFile.hidden = true;
+            submitButton.disabled = true;
+
+            label.textContent = defaultLabel;
+
+            zone.classList.remove("has-file");
+        }
+
+        function updateFile() {
+
+            clearError();
+
+            if (!input.files || !input.files.length) {
+                resetFile();
+                return;
+            }
+
+            const file = input.files[0];
+
+            if (!file.name.toLowerCase().endsWith(".pdf")) {
+                resetFile();
+                showError("Разрешена загрузка только PDF-файлов.");
+                return;
+            }
+
+            if (file.size > MAX_SIZE) {
+                resetFile();
+                showError("Размер файла не должен превышать 100 МБ.");
+                return;
+            }
+
+            if (file.size === 0) {
+                resetFile();
+                showError("Выбранный файл пуст.");
+                return;
+            }
+
+            fileName.textContent = file.name;
+
+            fileSize.textContent =
+                (file.size / (1024 * 1024)).toFixed(2) + " МБ";
+
+            selectedFile.hidden = false;
+
+            label.textContent = "PDF-файл выбран";
+
+            zone.classList.add("has-file");
+
+            submitButton.disabled = false;
+        }
+
+        // Перетаскивание файла без автоматической загрузки
         ["dragenter", "dragover"].forEach(function (name) {
+
             zone.addEventListener(name, function (event) {
+
                 event.preventDefault();
+
+                if (isProcessing) return;
+
                 zone.classList.add("is-drag");
             });
         });
 
         zone.addEventListener("dragleave", function (event) {
+
             event.preventDefault();
+
             zone.classList.remove("is-drag");
         });
 
         zone.addEventListener("drop", function (event) {
+
             event.preventDefault();
+
             zone.classList.remove("is-drag");
-            if (!event.dataTransfer || !event.dataTransfer.files.length) return;
-            input.files = event.dataTransfer.files;
-            submitDropzone(zone, input);
-        });
 
-        input.addEventListener("change", function () {
-            const label = zone.querySelector("[data-file-name]");
+            if (isProcessing) return;
 
-            if (label && input.files && input.files.length) {
-                label.textContent = input.files[0].name;
+            if (!event.dataTransfer ||
+                !event.dataTransfer.files.length) {
+                return;
             }
-            submitDropzone(zone, input);
+
+            if (event.dataTransfer.files.length !== 1) {
+                showError("Выберите только один PDF-файл.");
+                return;
+            }
+
+            input.files = event.dataTransfer.files;
+
+            updateFile();
         });
-    });
 
-    function submitDropzone(zone, input) {
-        const form = zone.closest("form");
-        if (form && input.files && input.files.length) {
-            form.submit();
+        // Выбор файла без отправки формы
+        input.addEventListener("change", function () {
+
+            if (isProcessing) return;
+
+            updateFile();
+        });
+
+        // Удаление выбранного файла
+        removeButton.addEventListener("click", function () {
+
+            if (isProcessing) return;
+
+            resetFile();
+            clearError();
+        });
+
+        function unlockForm() {
+
+            isProcessing = false;
+
+            input.disabled = false;
+            removeButton.disabled = false;
+
+            submitButton.disabled = !input.files.length;
+            submitButton.innerHTML = defaultButton;
+
+            zone.classList.remove("is-processing");
+
+            form.removeAttribute("aria-busy");
+
+            progressBox.hidden = true;
         }
-    }
 
+        // Загрузка начинается только после нажатия кнопки
+        form.addEventListener("submit", function (event) {
+
+            event.preventDefault();
+
+            if (isProcessing) return;
+
+            updateFile();
+
+            if (!input.files.length) return;
+
+            const formData = new FormData(form);
+
+            isProcessing = true;
+
+            clearError();
+
+            progressBox.hidden = false;
+
+            progressBar.value = 0;
+
+            statusTitle.textContent = "Загрузка документа…";
+
+            statusDescription.textContent =
+                "Выполняется передача PDF-файла на сервер.";
+
+            stepOne.className = "upload-step is-active";
+            stepTwo.className = "upload-step";
+            stepThree.className = "upload-step";
+
+            submitButton.disabled = true;
+            removeButton.disabled = true;
+            input.disabled = true;
+
+            submitButton.textContent = "Обработка…";
+
+            zone.classList.add("is-processing");
+
+            form.setAttribute("aria-busy", "true");
+
+            const xhr = new XMLHttpRequest();
+
+            xhr.open("POST", form.action || window.location.href);
+
+            xhr.setRequestHeader(
+                "X-Requested-With",
+                "XMLHttpRequest"
+            );
+
+            // Фактический процент передачи файла
+            xhr.upload.addEventListener("progress", function (event) {
+
+                if (event.lengthComputable) {
+
+                    const percent = Math.round(
+                        event.loaded / event.total * 100
+                    );
+
+                    progressBar.value = percent;
+
+                    statusTitle.textContent =
+                        "Загрузка документа — " + percent + "%";
+
+                } else {
+
+                    progressBar.removeAttribute("value");
+                }
+            });
+
+            // Файл передан, ожидаем обработку сервером
+            xhr.upload.addEventListener("load", function () {
+
+                stepOne.className = "upload-step is-completed";
+
+                stepTwo.className = "upload-step is-active";
+
+                progressBar.removeAttribute("value");
+
+                statusTitle.textContent =
+                    "Распознавание и анализ документа…";
+
+                statusDescription.textContent =
+                    "Система распознаёт текст PDF, анализирует " +
+                    "сведения и извлекает данные охранного обязательства.";
+            });
+
+            // Получение ответа сервера
+            xhr.addEventListener("load", function () {
+
+                let response;
+
+                try {
+                    response = JSON.parse(xhr.responseText);
+                } catch (error) {
+
+                    unlockForm();
+
+                    showError(
+                        "Получен неожиданный ответ сервера. " +
+                        "Проверьте список документов перед повторной загрузкой."
+                    );
+
+                    return;
+                }
+
+                if (xhr.status >= 200 &&
+                    xhr.status < 300 &&
+                    response.redirect_url) {
+
+                    stepOne.className =
+                        "upload-step is-completed";
+
+                    stepTwo.className =
+                        "upload-step is-completed";
+
+                    stepThree.className =
+                        "upload-step is-active";
+
+                    progressBar.value = 100;
+
+                    statusTitle.textContent =
+                        "Обработка завершена";
+
+                    statusDescription.textContent =
+                        "Открывается карточка документа…";
+
+                    window.location.assign(response.redirect_url);
+
+                } else {
+
+                    unlockForm();
+
+                    showError(
+                        response.error ||
+                        "Не удалось загрузить документ."
+                    );
+                }
+            });
+
+            xhr.addEventListener("error", function () {
+
+                unlockForm();
+
+                showError(
+                    "Соединение с сервером прервано. " +
+                    "Проверьте список документов перед повторной загрузкой."
+                );
+            });
+
+            xhr.addEventListener("abort", function () {
+
+                unlockForm();
+
+                showError("Передача документа прервана.");
+            });
+
+            xhr.send(formData);
+        });
+
+        // Восстановление формы при возврате на страницу
+        window.addEventListener("pageshow", function (event) {
+
+            if (!event.persisted) return;
+
+            unlockForm();
+            updateFile();
+        });
+
+        updateFile();
+    });
+    
     document.querySelectorAll("table.js-col-sort").forEach(function (table) {
         const headRow = table.tHead && table.tHead.rows[0];
         if (!headRow) return;

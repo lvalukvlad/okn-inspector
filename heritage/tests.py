@@ -702,7 +702,278 @@ class DocumentViewTests(BaseViewTest):
 
                 mock_extract.assert_called_once()
 
+    @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+    @patch("heritage.services.ingestion.ExtractionService")
+    @patch("heritage.services.ingestion.get_llm_client")
+    def test_extract_reads_pdf_and_saves_ai_preview(
+        self,
+        mock_llm,
+        mock_service,
+    ):
+        from django.core.files import File
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from reportlab.pdfgen import canvas
 
+        from heritage.services.ingestion import extract_order_preview
+        from heritage.models import ExtractionRun
+
+        font_candidates = [
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+            Path(
+                "/usr/share/fonts/truetype/liberation2/"
+                "LiberationSans-Regular.ttf"
+            ),
+            Path(os.environ.get("WINDIR", "C:/Windows"))
+            / "Fonts"
+            / "arial.ttf",
+        ]
+
+        font_path = next(
+            (path for path in font_candidates if path.is_file()),
+            None,
+        )
+
+        self.assertIsNotNone(
+            font_path,
+            "Не найден шрифт с поддержкой кириллицы",
+        )
+
+        pdfmetrics.registerFont(
+            TTFont("DejaVu", str(font_path))
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "proba.pdf"
+
+            sheet = canvas.Canvas(str(path))
+            sheet.setFont("DejaVu", 11)
+
+            lines = [
+                "531510269760006 (регистрационный номер объекта)",
+                "Приказ от 01.06.2026 №9001",
+                "объекта культурного наследия регионального значения "
+                "(памятника) «Пробный дом»",
+                "по адресу (местонахождение): Новгородская область, "
+                "Великий Новгород, Тестовая ул., д. 1",
+                "2. Проектные работы по сохранению 2026-2027",
+                "3. Производственные работы по сохранению 2028",
+            ]
+
+            y = 800
+
+            for line in lines:
+                sheet.drawString(40, y, line)
+                y -= 18
+
+            sheet.save()
+
+            document = Document.objects.create(
+                doc_id="proba-9001",
+                filename="proba.pdf",
+            )
+
+            with path.open("rb") as handle:
+                document.file.save(
+                    "proba.pdf",
+                    File(handle),
+                    save=True,
+                )
+
+            # Имитируем структурированный ответ DeepSeek.
+            extracted_data = {
+                "object_name": "Пробный дом",
+                "order_number": "9001",
+                "object_kind": "памятник",
+                "object_category": "региональное",
+                "issued_date": "2026-06-01",
+                "registration_number": "531510269760006",
+                "object_address": (
+                    "Новгородская область, Великий Новгород, "
+                    "Тестовая ул., д. 1"
+                ),
+                "project_works_raw": "2026-2027",
+                "project_works_date": "2027-12-31",
+                "production_works_raw": "2028",
+                "production_works_date": "2028-12-31",
+                "condition_level": None,
+                "condition_details": None,
+                "source_page": 1,
+                "source_quote": (
+                    "Проектные работы по сохранению 2026-2027. "
+                    "Производственные работы по сохранению 2028."
+                ),
+            }
+
+            extracted_item = SimpleNamespace(
+                registration_number="531510269760006",
+                object_name="Пробный дом",
+                condition_level=None,
+                condition_details=None,
+                condition_level_source_page=None,
+                condition_details_source_pages=[],
+                model_dump=lambda **kwargs: extracted_data.copy(),
+            )
+
+            extraction_result = SimpleNamespace(
+                objects=[extracted_item],
+                revoked_orders=[],
+                document_type="охранное_обязательство",
+                model_dump=lambda **kwargs: {
+                    "document_type": "охранное_обязательство",
+                    "objects": [extracted_data.copy()],
+                    "revoked_orders": [],
+                },
+            )
+
+            mock_service.return_value.extract.return_value = (
+                extraction_result
+            )
+
+            objects_before = HeritageObject.objects.count()
+            obligations_before = Obligation.objects.count()
+
+            # Запускаем реальное чтение PDF и сохранение результата.
+            preview = extract_order_preview(document)
+
+            # Проверяем обращение к сервису извлечения.
+            mock_llm.assert_called_once()
+
+            mock_service.assert_called_once_with(
+                mock_llm.return_value
+            )
+
+            mock_extract = mock_service.return_value.extract
+            mock_extract.assert_called_once()
+
+            extracted_text = mock_extract.call_args.args[0]
+
+            self.assertIn("Пробный дом", extracted_text)
+            self.assertIn("9001", extracted_text)
+
+            self.assertEqual(
+                mock_extract.call_args.kwargs["document_id"],
+                document.doc_id,
+            )
+
+            self.assertFalse(
+                mock_extract.call_args.kwargs["cache"]
+            )
+
+            # Проверяем извлечённые сведения.
+            self.assertEqual(
+                preview["object_name"],
+                "Пробный дом",
+            )
+
+            self.assertEqual(preview["order_number"], "9001")
+            self.assertEqual(preview["kind"], "памятник")
+            self.assertEqual(preview["category"], "региональное")
+            self.assertEqual(preview["issued_date"], "2026-06-01")
+
+            self.assertEqual(
+                preview["registration_number"],
+                "531510269760006",
+            )
+
+            self.assertEqual(
+                preview["project_works_raw"],
+                "2026-2027",
+            )
+
+            self.assertEqual(
+                preview["project_works_date"],
+                "2027-12-31",
+            )
+
+            self.assertEqual(
+                preview["production_works_raw"],
+                "2028",
+            )
+
+            self.assertEqual(
+                preview["production_works_date"],
+                "2028-12-31",
+            )
+
+            self.assertIn(
+                "Тестовая ул.",
+                preview["address"],
+            )
+
+            # Проверяем сохранение результата в базе.
+            document.refresh_from_db()
+
+            self.assertEqual(
+                document.metadata["extraction_preview"],
+                preview,
+            )
+
+            self.assertEqual(
+                len(document.metadata["extracted_obligations"]),
+                1,
+            )
+
+            self.assertEqual(
+                document.metadata["revoked_orders"],
+                [],
+            )
+
+            self.assertEqual(
+                document.metadata["condition_sources"],
+                {
+                    "level_pages": [],
+                    "details_pages": [],
+                },
+            )
+
+            self.assertTrue(
+                ExtractionRun.objects.filter(
+                    document=document
+                ).exists()
+            )
+
+            # До подтверждения карточки объект и приказ
+            # не должны создаваться автоматически.
+            self.assertEqual(
+                HeritageObject.objects.count(),
+                objects_before,
+            )
+
+            self.assertEqual(
+                Obligation.objects.count(),
+                obligations_before,
+            )
+
+            self.assertFalse(
+                document.obligations.exists()
+            )
+
+            # Проверяем отображение карточки документа.
+            response = self.client.get(
+                reverse(
+                    "document_detail",
+                    args=[document.pk],
+                )
+            )
+
+            self.assertEqual(response.status_code, 200)
+
+            self.assertNotContains(
+                response,
+                "Не удалось прочитать документ",
+            )
+
+            self.assertNotContains(
+                response,
+                "Поиск по тексту приказов",
+            )
+
+            self.assertContains(
+                response,
+                "Пробный дом",
+            )
+ 
     @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
     def test_delete_document_removes_file_and_orphan_object(self):
         document = Document.objects.create(
@@ -1115,16 +1386,139 @@ class MapCalendarTests(BaseViewTest):
 
     def test_calendar_shows_deadline(self):
         today = timezone.localdate()
+
+        self.obligation.project_works_raw = today.strftime("%d.%m.%Y")
+        self.obligation.project_works_date = today
         self.obligation.deadline = today
-        self.obligation.save(update_fields=["deadline"])
+        self.obligation.save()
+
         response = self.client.get(
             reverse("calendar"),
-            {"month": f"{today.year:04d}-{today.month:02d}"},
+            {
+                "mode": "month",
+                "month": today.strftime("%Y-%m"),
+                "work": "all",
+            },
         )
+
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Церковь Спаса")
-        self.assertContains(response, "сегодня")
+        self.assertContains(response, "Срок заканчивается сегодня")
+        self.assertEqual(response.context["count"], 1)
 
+    def test_calendar_year_shows_both_work_types(self):
+        self.obligation.project_works_raw = "2030"
+        self.obligation.project_works_date = date(2030, 12, 31)
+        self.obligation.production_works_raw = "2030"
+        self.obligation.production_works_date = date(2030, 12, 31)
+        self.obligation.deadline = date(2030, 12, 31)
+        self.obligation.save()
+
+        response = self.client.get(
+            reverse("calendar"),
+            {
+                "mode": "year",
+                "month": "2030-01",
+                "work": "all",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["count"], 2)
+        self.assertEqual(response.context["project_count"], 1)
+        self.assertEqual(response.context["production_count"], 1)
+        self.assertContains(response, "Церковь Спаса")
+
+    def test_calendar_filters_by_work_type(self):
+        self.obligation.project_works_raw = "2030"
+        self.obligation.project_works_date = date(2030, 12, 31)
+        self.obligation.production_works_raw = "2030"
+        self.obligation.production_works_date = date(2030, 12, 31)
+        self.obligation.save()
+
+        for work_type in ("project", "production"):
+            with self.subTest(work_type=work_type):
+                response = self.client.get(
+                    reverse("calendar"),
+                    {
+                        "mode": "year",
+                        "month": "2030-01",
+                        "work": work_type,
+                    },
+                )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context["count"], 1)
+                self.assertEqual(
+                    response.context["events"][0]["kind"],
+                    work_type,
+                )
+
+    def test_calendar_filters_by_month(self):
+        self.obligation.project_works_date = date(2030, 6, 30)
+        self.obligation.production_works_date = date(2030, 12, 31)
+        self.obligation.save()
+
+        response = self.client.get(
+            reverse("calendar"),
+            {
+                "mode": "month",
+                "month": "2030-06",
+                "work": "all",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["count"], 1)
+        self.assertEqual(response.context["events"][0]["kind"], "project")
+
+    def test_calendar_excludes_inactive_orders(self):
+        self.obligation.project_works_raw = "2030"
+        self.obligation.project_works_date = date(2030, 12, 31)
+
+        for legal_status in (LegalStatus.EXPIRED, LegalStatus.VOIDED):
+            with self.subTest(legal_status=legal_status):
+                self.obligation.legal_status = legal_status
+                self.obligation.save()
+
+                response = self.client.get(
+                    reverse("calendar"),
+                    {"mode": "year", "month": "2030-01"},
+                )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.context["count"], 0)
+
+    def test_calendar_excludes_completed_orders(self):
+        self.obligation.project_works_raw = "2030"
+        self.obligation.project_works_date = date(2030, 12, 31)
+        self.obligation.status = ObligationStatus.COMPLETED
+        self.obligation.save()
+
+        response = self.client.get(
+            reverse("calendar"),
+            {"mode": "year", "month": "2030-01"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["count"], 0)
+
+    def test_calendar_check_date_after_deadline(self):
+        self.obligation.production_works_raw = "2030"
+        self.obligation.production_works_date = date(2030, 12, 31)
+        self.obligation.save()
+
+        response = self.client.get(
+            reverse("calendar"),
+            {"mode": "year", "month": "2030-01"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["count"], 1)
+        self.assertEqual(
+            response.context["events"][0]["check_from"],
+            date(2031, 1, 1),
+        )
 
 class SeedDemoTests(TestCase):
     def test_seed_is_idempotent(self):
@@ -1140,6 +1534,22 @@ class SeedDemoTests(TestCase):
 
 
 class OrderFieldTests(TestCase):
+    def test_normalize_work_calculates_period_end(self):
+        cases = [
+            ("2026", date(2026, 12, 31)),
+            ("2028 год", date(2028, 12, 31)),
+            ("2025-2029", date(2029, 12, 31)),
+            ("До 2032 года включительно", date(2032, 12, 31)),
+            ("До 15.06.2027", date(2027, 6, 15)),
+            ("Постоянно", None),
+            ("Не требуется", None),
+            ("Отсутствует необходимость", None),
+        ]
+
+        for raw, expected_date in cases:
+            with self.subTest(raw=raw):
+                _, calculated_date = normalize_work(raw)
+                self.assertEqual(calculated_date, expected_date)
     def test_title_parser_reads_name_address_and_category(self):
         parsed = parse_order_title(
             "Приказ от 02.11.2026 №946 О внесении изменений в охранное обязательство "

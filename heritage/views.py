@@ -48,6 +48,8 @@ from heritage.models import (
     StaffNotice,
     Summary,
     VisitResult,
+    traffic_for,
+    is_no_need,
 )
 from heritage.services.filters import apply_obligation_filters, filter_payload
 from heritage.services.ingestion import (
@@ -68,6 +70,7 @@ from heritage.services.orders import (
     void_obligation,
 )
 from heritage.services.places import filter_by_place, place_choices
+from heritage.services.priority import active_obligations
 from heritage.services.priority import (
     OBLIGATION_SORTS,
     _directed,
@@ -277,9 +280,40 @@ def document_list(request):
                 "Проверьте сведения перед сохранением."
             )
 
+        if request.headers.get(
+            "X-Requested-With"
+        ) == "XMLHttpRequest":
+
+            return JsonResponse({
+                "redirect_url": reverse(
+                    "document_detail",
+                    kwargs={"pk": document.pk},
+                ),
+            })
+
         return redirect(
             "document_detail",
             pk=document.pk,
+        )
+
+    if (
+        request.method == "POST"
+        and request.headers.get(
+            "X-Requested-With"
+        ) == "XMLHttpRequest"
+    ):
+        errors = [
+            str(error)
+            for field_errors in form.errors.values()
+            for error in field_errors
+        ]
+
+        return JsonResponse(
+            {
+                "error": " ".join(errors)
+                or "Не удалось загрузить документ.",
+            },
+            status=400,
         )
 
     documents = Document.objects.prefetch_related("obligations").annotate(
@@ -419,6 +453,19 @@ def _group_preservation_tables(rows):
 
     for item in rows:
         item = item.copy()
+
+        # Исключаем записи без содержимого мероприятия.
+        work_name = (item.get("work_name") or "").strip()
+        source_quote = (item.get("source_quote") or "").strip()
+
+        if not work_name and not source_quote:
+            continue
+
+        table_type = item.get("table_type")
+
+        if table_type and table_type != "preservation_works":
+            continue
+
         table_id = item.get("table_id") or 1
 
         if table_id not in groups:
@@ -427,6 +474,9 @@ def _group_preservation_tables(rows):
                 "table_group": item.get("table_group"),
                 "rows": [],
             }
+
+        if not groups[table_id]["table_group"]:
+            groups[table_id]["table_group"] = item.get("table_group")
 
         groups[table_id]["rows"].append(item)
 
@@ -440,7 +490,8 @@ def _group_preservation_tables(rows):
             )
         )
 
-        # Проверяем корректность объединённых ячеек.
+        # Проверяем объединённые ячейки отдельно
+        # для каждой исходной таблицы.
         covered = 0
         valid = True
 
@@ -448,7 +499,11 @@ def _group_preservation_tables(rows):
             span = item.get("note_rowspan") or 1
 
             if covered > 0:
-                if not item.get("note_covered") or span != 1:
+                if (
+                    not item.get("note_covered")
+                    or span != 1
+                    or item.get("table_note")
+                ):
                     valid = False
                     break
 
@@ -465,7 +520,7 @@ def _group_preservation_tables(rows):
 
                 covered = span - 1
 
-        # Если структура нарушена, отключаем объединение.
+        # При ошибочной структуре не скрываем примечания.
         if not valid:
             for item in group_rows:
                 item["note_rowspan"] = 1
@@ -701,7 +756,7 @@ def document_detail(request, pk):
         else []
     )
     return render(
-        request,
+         request,
         "heritage/document_detail.html",
         {
             "document": document,
@@ -712,16 +767,17 @@ def document_detail(request, pk):
                 document.metadata or {}
             ).get("extracted_obligations", []),
             "preservation_tables": _group_preservation_tables(
-                metadata.get("extracted_obligations", [])
+                (document.metadata or {}).get(
+                    "extracted_obligations", []
+                )
             ),
-
             "order_form": order_form,
             "level_source_pages": level_source_pages,
             "details_source_pages": details_source_pages,
             "order_match": order_match,
             "revocation": revocation,
             "read_error": read_error,
-             "revoked_orders": revoked_orders,
+            "revoked_orders": revoked_orders,
         },
     )
 
@@ -1219,7 +1275,7 @@ def obligation_detail(request, pk):
             "extracted_obligations": (
                 obligation.document.metadata or {}
             ).get("extracted_obligations", []),
-            "preservation_tables": _group_preservation_tables(
+              "preservation_tables": _group_preservation_tables(
                 (obligation.document.metadata or {}).get(
                     "extracted_obligations", []
                 )
@@ -1358,66 +1414,275 @@ def map_view(request):
 
 def calendar_view(request):
     today = timezone.localdate()
-    raw_month = (request.GET.get("month") or "").strip()
+
+    # Режим отображения календаря.
+    mode = request.GET.get("mode", "year")
+
+    if mode not in {"year", "month"}:
+        mode = "year"
+
+    # Фильтрация по виду работ.
+    work_type = request.GET.get("work", "all")
+
+    if work_type not in {"all", "project", "production"}:
+        work_type = "all"
+
+    # Выбранный год и месяц.
+    raw_month = request.GET.get("month", "")
+
     try:
         year_text, month_text = raw_month.split("-")
         current = date(int(year_text), int(month_text), 1)
     except (ValueError, AttributeError):
         current = today.replace(day=1)
-    if not 1 <= current.month <= 12:
+
+    if not 1901 <= current.year <= 9998:
         current = today.replace(day=1)
 
-    month_end = _shift_month(current, 1) - timedelta(days=1)
-    obligations = list(
-        Obligation.objects.filter(
-            deadline__gte=current,
-            deadline__lte=month_end,
-            legal_status=LegalStatus.ACTIVE,
-            status__in=ACTIVE_OBLIGATION_STATUSES,
+    year = current.year
+    month_key = current.strftime("%Y-%m")
+
+    # Границы выбранного периода.
+    if mode == "year":
+        period_start = date(year, 1, 1)
+        period_end = date(year, 12, 31)
+
+        prev_period = current.replace(year=year - 1)
+        next_period = current.replace(year=year + 1)
+
+        period_title = f"{year} год"
+
+    else:
+        period_start = current
+        period_end = _shift_month(current, 1) - timedelta(days=1)
+
+        prev_period = _shift_month(current, -1)
+        next_period = _shift_month(current, 1)
+
+        period_title = (
+            f"{_MONTHS_RU[current.month].capitalize()} {year}"
+        )
+
+    # Только действующие незавершённые обязательства.
+    obligations = (
+        active_obligations()
+        .filter(
+            Q(
+                project_works_date__range=(
+                    period_start,
+                    period_end,
+                )
+            )
+            | Q(
+                production_works_date__range=(
+                    period_start,
+                    period_end,
+                )
+            )
         )
         .select_related("object", "document")
-        .order_by("deadline", "object__name")
     )
-    by_day: dict[int, list[Obligation]] = {}
-    for item in obligations:
-        by_day.setdefault(item.deadline.day, []).append(item)
 
-    selected = None
-    selected_id = (request.GET.get("obligation") or "").strip()
-    if selected_id:
-        selected = next((item for item in obligations if str(item.pk) == selected_id), None)
-    if selected is None and obligations:
-        selected = min(
-            obligations,
-            key=lambda item: abs((item.deadline - today).days),
+    events = []
+
+    for obligation in obligations:
+
+        works = [
+            (
+                "project",
+                "Проектные работы",
+                obligation.project_works_raw,
+                obligation.project_works_date,
+            ),
+            (
+                "production",
+                "Производственные работы",
+                obligation.production_works_raw,
+                obligation.production_works_date,
+            ),
+        ]
+
+        for kind, label, raw, deadline in works:
+
+            if work_type != "all" and work_type != kind:
+                continue
+
+            if not deadline or is_no_need(raw):
+                continue
+
+            if not period_start <= deadline <= period_end:
+                continue
+
+            days_left = (deadline - today).days
+
+            urgency = traffic_for(deadline, today)
+
+            if days_left < 0:
+                days_label = (
+                    f"Срок истёк {abs(days_left)} дн. назад"
+                )
+            elif days_left == 0:
+                days_label = "Срок заканчивается сегодня"
+            else:
+                days_label = f"Осталось {days_left} дн."
+
+            urgency_label = {
+                "ok": "В плане",
+                "warning": "Приближается срок",
+                "critical": "Срочный срок",
+                "overdue": "Срок истёк",
+            }.get(urgency, "Без срока")
+
+            events.append({
+                "id": f"{obligation.pk}-{kind}",
+                "pk": obligation.pk,
+                "object": obligation.object,
+                "order_number": obligation.order_number,
+                "kind": kind,
+                "label": label,
+                "raw": raw or deadline.strftime("%d.%m.%Y"),
+                "deadline": deadline,
+                "check_from": deadline + timedelta(days=1),
+                "days_left": days_left,
+                "days_label": days_label,
+                "urgency": urgency,
+                "urgency_label": urgency_label,
+            })
+
+    events.sort(
+        key=lambda item: (
+            item["deadline"],
+            item["object"].name.casefold(),
+            item["kind"],
         )
+    )
+
+    # Общая статистика.
+    project_count = sum(
+        item["kind"] == "project" for item in events
+    )
+
+    production_count = sum(
+        item["kind"] == "production" for item in events
+    )
+
+    overdue_count = sum(
+        item["urgency"] == "overdue" for item in events
+    )
+
+    attention_count = sum(
+        item["urgency"] in {"critical", "warning"}
+        for item in events
+    )
+
+    # Годовой календарь.
+    months = []
+
+    urgency_rank = {
+        "overdue": 0,
+        "critical": 1,
+        "warning": 2,
+        "ok": 3,
+    }
+
+    for number in range(1, 13):
+
+        month_events = [
+            item for item in events
+            if item["deadline"].month == number
+        ]
+
+        urgency = min(
+            (item["urgency"] for item in month_events),
+            key=lambda value: urgency_rank[value],
+            default="none",
+        )
+
+        months.append({
+            "number": number,
+            "name": _MONTHS_RU[number].capitalize(),
+            "key": f"{year:04d}-{number:02d}",
+            "count": len(month_events),
+            "project_count": sum(
+                item["kind"] == "project"
+                for item in month_events
+            ),
+            "production_count": sum(
+                item["kind"] == "production"
+                for item in month_events
+            ),
+            "urgency": urgency,
+            "is_current": (
+                year == today.year
+                and number == today.month
+            ),
+        })
+
+    # Месячный календарь.
+    by_day = {}
+
+    for item in events:
+        if item["deadline"].month == current.month:
+            by_day.setdefault(
+                item["deadline"].day, []
+            ).append(item)
 
     weeks = []
-    for week in calendar.Calendar(firstweekday=0).monthdayscalendar(current.year, current.month):
-        weeks.append(
-            [
-                {
-                    "day": day,
-                    "items": by_day.get(day, []) if day else [],
-                    "is_today": bool(day) and date(current.year, current.month, day) == today,
-                }
-                for day in week
-            ]
+
+    for week in calendar.Calendar(
+        firstweekday=0
+    ).monthdayscalendar(year, current.month):
+
+        weeks.append([
+            {
+                "day": day,
+                "items": by_day.get(day, []) if day else [],
+                "is_today": (
+                    bool(day)
+                    and date(year, current.month, day) == today
+                ),
+            }
+            for day in week
+        ])
+
+    # Выбранный срок.
+    selected_id = request.GET.get("event", "")
+
+    selected = next(
+        (
+            item for item in events
+            if item["id"] == selected_id
+        ),
+        None,
+    )
+
+    if selected is None and events:
+        selected = min(
+            events,
+            key=lambda item: abs(item["days_left"]),
         )
 
-    month_key = f"{current.year:04d}-{current.month:02d}"
     return render(
         request,
         "heritage/calendar.html",
         {
-            "weeks": weeks,
-            "month_title": f"{_MONTHS_RU[current.month]} {current.year}",
+            "mode": mode,
+            "work_type": work_type,
+            "year": year,
+            "period_title": period_title,
             "month_key": month_key,
-            "prev_month": _shift_month(current, -1).strftime("%Y-%m"),
-            "next_month": _shift_month(current, 1).strftime("%Y-%m"),
-            "selected": selected,
+            "prev_period": prev_period.strftime("%Y-%m"),
+            "next_period": next_period.strftime("%Y-%m"),
             "today": today,
-            "count": len(obligations),
+            "months": months,
+            "weeks": weeks,
+            "events": events,
+            "selected": selected,
+            "count": len(events),
+            "project_count": project_count,
+            "production_count": production_count,
+            "overdue_count": overdue_count,
+            "attention_count": attention_count,
         },
     )
 

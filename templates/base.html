@@ -15,7 +15,7 @@
       })();
     </script>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'css/app.css' %}">
+   <link rel="stylesheet" href="{% static 'css/app.css' %}?v=2">
 </head>
 <body>
 {% include "includes/icons.html" %}
@@ -116,7 +116,7 @@
     <a class="{% if request.resolver_match.url_name == 'notice_list' %}is-active{% endif %}" href="{% url 'notice_list' %}">{% include "includes/icon.html" with name="clock" %}<span>Напоминания</span></a>
 </nav>
 
-<script src="{% static 'js/app.js' %}"></script>
+<script src="{% static 'js/app.js' %}?v=2"></script>
 {% block extra_js %}{% endblock %}
 </body>
 </html>
